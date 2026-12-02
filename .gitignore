@@ -1,0 +1,13 @@
+.build/
+.work/
+.DS_Store
+Artifacts/
+__pycache__/
+*.app/
+*.framework/
+*.ipa
+*.p12
+*.pfx
+*.mobileprovision
+*.keychain-db
+密码.txt
