@@ -28,11 +28,11 @@ void TrackDeviceRenderPass(id<MTLRenderCommandEncoder> encoder, MTLRenderPassDes
 #endif
 namespace {
 
-constexpr uintptr_t graphicsClassSlot = 0x115BD6280;
-constexpr uintptr_t cameraRebuild = 0x10700A95C;
-constexpr uintptr_t cameraTargets = 0x1002D69D8;
-constexpr uintptr_t postProcess = 0x1002D795C;
-constexpr std::array<uintptr_t, 4> sceneAddresses{0x115BA8780, 0x115BA876C, 0x115BA877C, 0x115BA8794};
+constexpr GameSymbol graphicsClassSlot = GameSymbol::GraphicsClass;
+constexpr GameSymbol cameraRebuild = GameSymbol::CameraRebuild;
+constexpr GameSymbol cameraTargets = GameSymbol::CameraTargets;
+constexpr GameSymbol postProcess = GameSymbol::PostProcess;
+constexpr std::array<GameSymbol, 4> sceneAddresses{GameSymbol::SceneWidth, GameSymbol::SceneHeight, GameSymbol::AlternateWidth, GameSymbol::AlternateHeight};
 
 using Geometry = std::array<int, 4>;
 struct Override {
@@ -198,10 +198,10 @@ bool FindGraphics() {
     if (!type) return false;
     void *screen = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (!screen) return false;
-    const auto cls = GameAddress<const char *(*)(void *)>(0x10EE11E90);
+    const auto cls = GameAddress<const char *(*)(void *)>(GameSymbol::ClassName);
     if (strcmp(cls(type), "CNIOMGKAIJM")) return false;
     rebuild = FindMethod(type, "OJIFNBMGEAE", 1);
-    if (!rebuild || *static_cast<void **>(rebuild) != GameAddress<void *>(cameraRebuild)) return false;
+    if (!rebuild || MethodCode(rebuild) != GameAddress<void *>(cameraRebuild)) return false;
     screenWidth = FindMethod(screen, "get_width", 0);
     screenHeight = FindMethod(screen, "get_height", 0);
     return screenWidth && screenHeight;
@@ -729,11 +729,10 @@ void RefreshGraphics() {
 UIView *GameRenderView() { return gameView; }
 
 void InitializeGraphics() {
-    gpmCameraTargetsContinuation = GameAddress<void *>(cameraTargets + 16);
-    gpmPostProcessContinuation = GameAddress<void *>(postProcess + 16);
-    void **slots = GameAddress<void **>(InputSlots);
-    slots[5] = reinterpret_cast<void *>(RebuildCameraTargets);
-    slots[6] = reinterpret_cast<void *>(BeginPostProcess);
+    gpmCameraTargetsContinuation = GameAddress<void *>(cameraTargets, GameHookSize);
+    gpmPostProcessContinuation = GameAddress<void *>(postProcess, GameHookSize);
+    GameHookSlot(GameHook::CameraTargets) = reinterpret_cast<void *>(RebuildCameraTargets);
+    GameHookSlot(GameHook::PostProcess) = reinterpret_cast<void *>(BeginPostProcess);
 }
 
 void SetRenderScale(int percentage) {

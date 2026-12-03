@@ -1,19 +1,19 @@
 # GenshinPadMode
 
-GenshinPadMode 为原神国服 iPad 版提供桌面式键鼠操作、手柄布局和独立图像设置。
+GenshinPadMode 为原神 iPhone 和 iPad 客户端提供桌面式键鼠操作、手柄布局和独立图像设置。
 
-[下载 Release](https://github.com/aiwentongxue/GenshinPadMode/releases/latest) · [真机验收记录](VERIFICATION.md)
+[已发布版本](https://github.com/aiwentongxue/GenshinPadMode/releases/latest) · [测试记录](VERIFICATION.md)
 
 ## 兼容范围
 
 | 项目 | 支持范围 |
 | --- | --- |
-| 游戏客户端 | 原神国服 **7.2.0（1257）**，可执行文件 UUID 为 `2A90763F-BD0E-3A09-954D-931A5815A5B2` |
-| 插件 | **v0.1.0（第 35 轮）**，arm64，最低 iPadOS 16.0 |
-| 真机验证 | 2018 款 12.9 英寸 iPad Pro（A12X），iPadOS 18.7.8 |
+| 版本 | **v0.2.0（第 38 轮）**，arm64，最低 iOS / iPadOS 16.0 |
+| Mac 打包验证 | 国服 **7.2.0（1257）**、国际服 **7.2.0（1258）** |
+| 本版实机范围 | 国服在 2018 款 12.9 英寸 iPad Pro（iPadOS 18.7.8）验证三种控制设备的菜单切换。国际服和 iPhone 当前完成打包验证。 |
 | 安装工具 | Mac、带 iPhoneOS SDK 和 `devicectl` 的 Xcode、Python 3.9 或更新版本 |
 
-打包脚本会核对游戏版本和可执行文件指纹。游戏更新或构建号改变后，需要对应版本的插件。
+打包按入口指令和数据布局匹配兼容配置。游戏版本号和构建号用于显示。所依赖的代码和数据以同一偏移整体移动时，打包器会重新定位，并校验所有入口指令、数据区和回调槽。函数各自移位、入口指令或数据布局发生变化时，要先验证对应配置。校验未通过时，打包器在改写前停止。国服和国际服分别使用同一个 Framework 里的不同配置。
 
 ## 功能
 
@@ -24,19 +24,19 @@ GenshinPadMode 为原神国服 iPad 版提供桌面式键鼠操作、手柄布�
 
 ## 打包与安装
 
-Release 提供插件 Framework 和对应源码。打包需要自行准备可合法使用、符合上表版本的原神 IPA，以及自己的 Apple 签名资料。
+从同一页 GitHub Release 下载并解压 `Framework.zip` 和 `Source.zip`。Framework 压缩包提供编译好的插件，源码压缩包提供 `Scripts/package.py` 打包脚本。还需准备原神 iOS IPA 和自己的 Apple 签名资料。
 
-签名目录需要 `证书文件.p12`、`描述文件.mobileprovision` 和 `密码.txt`。描述文件应包含目标 iPad 的 UDID，并使用独立于 App Store 版原神的明确 App ID。签名更新时沿用这个 App ID，可原位更新测试副本。可通过 Xcode 或 Finder 查看 UDID。[Apple 的设备标识查看说明](https://developer.apple.com/documentation/xcode/locating-device-identifiers)
+签名目录需要 `证书文件.p12`、`描述文件.mobileprovision` 和 `密码.txt`。描述文件须覆盖目标 iPhone 或 iPad 的 UDID，并使用独立于两服 App Store 应用的明确 App ID。两服测试副本要在同一台设备上并存时，分别用两个测试 App ID。签名更新时沿用该区服的测试 App ID，可原位更新。可通过 Xcode 或 Finder 查看 UDID。 [Apple 的设备标识查看说明](https://developer.apple.com/documentation/xcode/locating-device-identifiers)
 
-### 1. 获取 Framework 和对应源码
+### 1. 检查 IPA
 
-下载 `GenshinPadMode-0.1.0-r35-Framework.zip`，用 `shasum -a 256` 核对 Release 中的 `SHA256SUMS`。源码可下载同页的 `GenshinPadMode-0.1.0-r35-Source.zip`，也可获取发布标签。[v0.1.0 Release](https://github.com/aiwentongxue/GenshinPadMode/releases/tag/v0.1.0)
+在解压后的源码目录运行以下命令。将 IPA 路径换成国服或国际服原始 iOS 安装包。检查命令会输出匹配的配置、地址迁移偏移量和包内支持的设备类型。偏移量为 0 表示匹配原位置。
 
 ```zsh
-git clone --branch v0.1.0 --depth 1 https://github.com/aiwentongxue/GenshinPadMode.git
-cd GenshinPadMode
 gpm_work="$(mktemp -d -t genshinpadmode)"
-ditto -x -k "$HOME/Downloads/GenshinPadMode-0.1.0-r35-Framework.zip" "$gpm_work"
+gpm_ipa="/path/to/Genshin.ipa"
+gpm_framework="/path/to/GenshinPadMode.framework"
+python3 Scripts/package.py inspect --ipa "$gpm_ipa"
 ```
 
 ### 2. 生成签名测试 App
@@ -46,31 +46,37 @@ ditto -x -k "$HOME/Downloads/GenshinPadMode-0.1.0-r35-Framework.zip" "$gpm_work"
 ```zsh
 gpm_credentials="/path/to/signing-materials"
 python3 Scripts/package.py --credentials "$gpm_credentials" prepare \
-  --ipa "/path/to/Genshin-CN-7.2.0.ipa" \
-  --framework "$gpm_work/GenshinPadMode.framework" \
+  --ipa "$gpm_ipa" \
+  --framework "$gpm_framework" \
   --output "$gpm_work/signed"
 ```
 
 如需同时保存签名 IPA，可在打包命令末尾加上 `--archive "$gpm_work/GenshinPadMode-Test.ipa"`。
 
-### 3. 安装到 iPad
+### 3. 安装到 iPhone 或 iPad
 
-连接并解锁 iPad，完成配对后执行以下命令。设备参数使用签名描述文件里的 iPad UDID。
+连接并解锁设备，完成配对后执行。国服输出 `Yuanshen.app`，国际服输出 `GenshinImpact.app`。把示例中的文件名换成打包命令显示的 App 路径。
 
 ```zsh
 python3 Scripts/package.py --credentials "$gpm_credentials" device \
-  --device "<iPad UDID>" \
+  --device "<测试设备 UDID>" \
   --app "$gpm_work/signed/plugin/Payload/Yuanshen.app" \
   --launch
 ```
 
-主屏幕上的测试副本显示为「原神 iPad 测试」，可与 App Store 版并存。
+主屏幕上的测试副本显示为「原神国服测试」或「原神国际服测试」，可与 App Store 版并存。
+
+### 后续更新
+
+- **插件更新**　用新 Release 的 Framework 和打包脚本重新生成测试 App。更新同一区服时沿用原来的签名团队和测试 App ID，可以直接覆盖安装并保留该副本的数据。
+- **游戏更新**　先对新版原始 iOS IPA 运行 `inspect`。匹配成功后按以上步骤打包和覆盖安装。遇到未知布局时，等支持该客户端的配置发布。
 
 ## 游戏内操作
 
+- **控制设备**　先在系统里连接键鼠或手柄，进入游戏「设置 → 控制 → 控制设备」选择触屏、键盘鼠标或手柄。大世界也支持按实际输入热切换。
 - **键鼠**　进入大世界后移动鼠标控制视角。按住 Option 从中央呼出游戏箭头，松开回到角色视角。按住 Tab 操作轮盘，按 Esc 打开派蒙菜单。菜单中的箭头跟随当前指针位置，地图和活动从角色视角通过快捷键打开时会把箭头放到中央。
 - **系统红圈**　在 iPad「设置 → 辅助功能 → 触控」关闭「辅助触控」。多个 F 交互选项或凯瑟琳对话展开时，滚轮可逐项移动高亮。地图传送进入全屏加载后，游戏光标暂时隐藏。
-- **图像**　点右下角齿轮打开「iPad 图像设置」。渲染精度可选游戏默认、0.5、0.6、0.7、0.8、0.9、1.0，数字档以当前全屏窗口的原生像素为基准。帧率可选游戏默认、60 帧或 120 帧，实际帧率随渲染精度、设备和场景负载变化。
+- **图像**　点右下角齿轮打开图像设置。渲染精度可选游戏默认、0.5、0.6、0.7、0.8、0.9、1.0，数字档以当前全屏窗口的原生像素为基准。帧率可选游戏默认、60 帧及设备支持时的 120 帧，实际帧率随渲染精度、设备和场景负载变化。
 - **MetalFX 与 UID**　MetalFX Spatial 在通过设备探测后可开启，默认关闭。齿轮的「隐藏 UID」会隐藏画面右下角和派蒙资料卡里的 UID，重启会保留此设置。
 
 ## 从源码构建
@@ -80,7 +86,7 @@ zsh Scripts/test.sh
 zsh Scripts/build.sh
 ```
 
-构建脚本输出 arm64 iPadOS Framework 的路径。可传入输出目录，再将生成的 `GenshinPadMode.framework` 作为打包脚本的 `--framework` 参数。
+构建脚本输出 arm64 iOS Framework 的路径。Framework 与打包脚本应来自同一份源码，源码里的 `Profiles/Layouts.json` 同时用于生成运行时配置和检查原始客户端。
 
 ## 许可证
 

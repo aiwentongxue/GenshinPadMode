@@ -34,7 +34,7 @@ bool Named(void *object, const char16_t *name) {
 }
 
 void *Child(void *root, const char *path) {
-    const auto string = GameAddress<void *(*)(const char *)>(0x10EE12028);
+    const auto string = GameAddress<void *(*)(const char *)>(GameSymbol::StringNew);
     void *args[] = {string(path)};
     return Call(FindMethod(Type(root), "Find", 1), root, args);
 }

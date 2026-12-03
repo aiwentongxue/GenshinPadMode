@@ -11,11 +11,9 @@
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.2.0</string>
     <key>CFBundleVersion</key>
-    <string>35</string>
-    <key>GPMCanvasUIDVisibility</key>
-    <true/>
+    <string>38</string>
     <key>CFBundleSupportedPlatforms</key>
     <array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key>

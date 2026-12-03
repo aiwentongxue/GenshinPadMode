@@ -39,7 +39,7 @@ void *HUD() {
     void *klass = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "GameObject");
     void *find = FindMethod(klass, "Find", 1);
     if (!find) return nullptr;
-    const auto string = GameAddress<void *(*)(const char *)>(0x10EE12028);
+    const auto string = GameAddress<void *(*)(const char *)>(GameSymbol::StringNew);
     for (const char *name : {"InLevelMainPage", "InLevelMainPage(Clone)"}) {
         void *args[] = {string(name)};
         if (void *page = Call(find, nullptr, args)) return Get(page, "get_transform");
@@ -49,7 +49,7 @@ void *HUD() {
 
 void *Child(void *node, NSString *path) {
     if (!node) return nullptr;
-    const auto string = GameAddress<void *(*)(const char *)>(0x10EE12028);
+    const auto string = GameAddress<void *(*)(const char *)>(GameSymbol::StringNew);
     void *args[] = {string(path.UTF8String)};
     return Call(FindMethod(Type(node), "Find", 1), node, args);
 }

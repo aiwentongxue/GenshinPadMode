@@ -12,9 +12,9 @@ void GPMOriginalDropdownShow(void *, bool, void *);
 namespace PadMode {
 namespace {
 
-constexpr uintptr_t refreshAddress = 0x1043ED698;
-constexpr uintptr_t selectionAddress = 0x1043FC248;
-constexpr uintptr_t showAddress = 0x102120E98;
+constexpr GameSymbol refreshAddress = GameSymbol::ControlRefresh;
+constexpr GameSymbol selectionAddress = GameSymbol::ControlSelection;
+constexpr GameSymbol showAddress = GameSymbol::DropdownShow;
 thread_local void *silentContext;
 
 struct SilentSelection {
@@ -45,9 +45,20 @@ bool Invoke(void *object, void *method, void **args = nullptr) {
     return ok;
 }
 
+void *KeyboardSelectionMethod(void *context) {
+    const auto next = GameAddress<void *(*)(void *, void **)>(GameSymbol::ClassMethods);
+    const auto count = GameAddress<unsigned (*)(void *)>(GameSymbol::MethodParameterCount);
+    const auto expected = GameAddress<void *>(GameSymbol::ControlKeyboard);
+    void *iterator = nullptr;
+    while (void *method = next(Type(context), &iterator)) {
+        if (MethodCode(method) == expected && count(method) == 0) return method;
+    }
+    return nullptr;
+}
+
 void *DeviceDropdown(void *context) {
     if (!HasType(context, "ABOBEFKCDJB")) return nullptr;
-    void *row = Reference(context, 0x258, "MonoDropdownSetting");
+    void *row = Reference(context, GameMembers().deviceRow, "MonoDropdownSetting");
     void *dropdown = Get(row, "get_dropdown");
     return HasType(dropdown, "MonoDropdownExtention") ? dropdown : nullptr;
 }
@@ -74,12 +85,12 @@ void *FindDeviceContext(void *dropdown) {
 }
 
 void *StringOptionsMethod(void *dropdown) {
-    const auto parent = GameAddress<void *(*)(void *)>(0x10EE11E98);
-    const auto next = GameAddress<void *(*)(void *, void **)>(0x10EE11E88);
-    const auto name = GameAddress<const char *(*)(void *)>(0x10EE11F80);
-    const auto argc = GameAddress<unsigned (*)(void *)>(0x10EE11F90);
-    const auto parameter = GameAddress<void *(*)(void *, unsigned)>(0x10EE11F94);
-    const auto fromType = GameAddress<void *(*)(void *)>(0x10EE11E70);
+    const auto parent = GameAddress<void *(*)(void *)>(GameSymbol::ClassParent);
+    const auto next = GameAddress<void *(*)(void *, void **)>(GameSymbol::ClassMethods);
+    const auto name = GameAddress<const char *(*)(void *)>(GameSymbol::MethodName);
+    const auto argc = GameAddress<unsigned (*)(void *)>(GameSymbol::MethodParameterCount);
+    const auto parameter = GameAddress<void *(*)(void *, unsigned)>(GameSymbol::MethodParameter);
+    const auto fromType = GameAddress<void *(*)(void *)>(GameSymbol::ClassFromType);
     void *type = Type(dropdown);
     for (unsigned depth = 0; type && depth < 8; ++depth, type = parent(type)) {
         void *iterator = nullptr;
@@ -115,7 +126,7 @@ bool SetIndex(void *context, void *dropdown) {
 
 bool RebuildMenu(void *context, void *dropdown) {
     if (!dropdown) return false;
-    void *native = Reference(context, 0x470, "List\x60" "1");
+    void *native = Reference(context, GameMembers().deviceOptions, "List\x60" "1");
     if (!HasField(Type(native), 16, "String[]")) return false;
     int count = Count(native);
     if (count != 1 && count != 2) return false;
@@ -128,7 +139,7 @@ bool RebuildMenu(void *context, void *dropdown) {
         Log(@"input menu could not make a native string list");
         return false;
     }
-    const auto string = GameAddress<void *(*)(const char *)>(0x10EE12028);
+    const auto string = GameAddress<void *(*)(const char *)>(GameSymbol::StringNew);
     void *keyboard = string("键盘鼠标");
     void *device = nullptr;
     int one = 1;
@@ -181,8 +192,28 @@ void Select(void *context, int index, void *method) {
         return;
     }
     const auto selection = index == 0 ? InputMode::Touch : index == 1 ? InputMode::KeyboardMouse : InputMode::Controller;
-    if (InputDeviceAvailable(selection)) GPMOriginalControlSelection(context, -1, method);
-    else SetIndex(context, dropdown);
+    const bool available = InputDeviceAvailable(selection);
+    Log(@"input menu selection index=%d requested=%d available=%d", index, static_cast<int>(selection), available);
+    if (!available) {
+        SetIndex(context, dropdown);
+        SelectInputFromMenu(selection);
+        return;
+    }
+    {
+        const SilentSelection silent(context);
+        int nativeIndex = index == 2 ? 1 : 0;
+        if (selection == InputMode::KeyboardMouse) {
+            if (!Invoke(context, KeyboardSelectionMethod(context))) {
+                SetIndex(context, dropdown);
+                Log(@"input menu native keyboard action unavailable");
+                return;
+            }
+            // The game has already selected keyboard. Run its shared settings
+            // refresh without choosing either of the two mobile options.
+            nativeIndex = -1;
+        }
+        GPMOriginalControlSelection(context, nativeIndex, method);
+    }
     SelectInputFromMenu(selection);
 }
 
@@ -194,13 +225,12 @@ void Show(void *dropdown, bool force, void *method) {
 }  // namespace
 
 void InitializeDeviceMenu() {
-    gpmControlRefreshContinuation = GameAddress<void *>(refreshAddress + 16);
-    gpmControlSelectionContinuation = GameAddress<void *>(selectionAddress + 16);
-    gpmDropdownShowContinuation = GameAddress<void *>(showAddress + 16);
-    void **slots = GameAddress<void **>(InputSlots);
-    slots[2] = reinterpret_cast<void *>(Refresh);
-    slots[3] = reinterpret_cast<void *>(Select);
-    slots[4] = reinterpret_cast<void *>(Show);
+    gpmControlRefreshContinuation = GameAddress<void *>(refreshAddress, GameHookSize);
+    gpmControlSelectionContinuation = GameAddress<void *>(selectionAddress, GameHookSize);
+    gpmDropdownShowContinuation = GameAddress<void *>(showAddress, GameHookSize);
+    GameHookSlot(GameHook::ControlRefresh) = reinterpret_cast<void *>(Refresh);
+    GameHookSlot(GameHook::ControlSelection) = reinterpret_cast<void *>(Select);
+    GameHookSlot(GameHook::DropdownShow) = reinterpret_cast<void *>(Show);
 }
 
 }  // namespace PadMode

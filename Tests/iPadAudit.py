@@ -12,7 +12,7 @@ import uuid
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Scripts"))
-from package import GAME_BUNDLE, read_profile
+from package import GAME_BUNDLE, GLOBAL_GAME_BUNDLE, read_profile
 
 
 RESOURCE_ROOT = "Library/MihoyoDownload/Persistent"
@@ -53,7 +53,7 @@ def resource_rows(device, bundle):
     return rows
 
 
-def snapshot(device, bundle):
+def snapshot(device, bundle, original=GAME_BUNDLE):
     app = test_app(device, bundle)
     install_path = unquote(urlparse(app.get("url", "")).path).rstrip("/")
     processes = query(device, "processes").get("runningProcesses", [])
@@ -67,7 +67,7 @@ def snapshot(device, bundle):
         "assetCount": len(rows),
         "assetBytes": sum(rows.values()),
         "assets": rows,
-        "originalPresent": bool(query(device, "apps", "--include-all-apps", "--bundle-id", GAME_BUNDLE)["apps"]),
+        "originalPresent": bool(query(device, "apps", "--include-all-apps", "--bundle-id", original)["apps"]),
     }
 
 
@@ -114,13 +114,14 @@ def main():
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--credentials", type=Path, required=True)
     parser.add_argument("--device", required=True)
+    parser.add_argument("--region", choices=("mainland", "global"), default="mainland")
     parser.add_argument("--compare", type=Path)
     parser.add_argument("--request", choices=("hud", "fps", "fps-0.5", "scales", "graph", "graph1", "spatial-ab",
                                               "spatial-default-ab", "pointer-probe", "pointer-center", "stop"))
     args = parser.parse_args()
     profile, bundle, _ = read_profile(args.credentials / "描述文件.mobileprovision")
     if args.device not in profile.get("ProvisionedDevices", []):
-        raise SystemExit("The specified iPad is not authorized by the provisioning profile.")
+        raise SystemExit("The specified iOS device is not authorized by the provisioning profile.")
     if args.action == "command":
         if not args.request:
             parser.error("pass --request for a test command")
@@ -132,7 +133,7 @@ def main():
     if args.action == "log":
         capture(args.device, bundle, args.output)
         return
-    result = snapshot(args.device, bundle)
+    result = snapshot(args.device, bundle, GLOBAL_GAME_BUNDLE if args.region == "global" else GAME_BUNDLE)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(f"Test process IDs: {result['pids']}. Original present: {result['originalPresent']}.")
     print(f"Game resources: {result['assetCount']} entries, {result['assetBytes'] / 1024 ** 3:.2f} GiB.")

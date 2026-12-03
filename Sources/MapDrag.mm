@@ -11,9 +11,9 @@ void GPMOriginalTouchImage(int index, DesktopMapTouchState::Touch *touch);
 
 namespace PadMode {
 namespace {
-constexpr uintptr_t gestureUpdate = 0x10023D66C;
-constexpr uintptr_t touchImage = 0x10FE5CFC8;
-constexpr uintptr_t engineTouchCount = 0x10EFF959C;
+constexpr GameSymbol gestureUpdate = GameSymbol::MapGesture;
+constexpr GameSymbol touchImage = GameSymbol::TouchImage;
+constexpr GameSymbol engineTouchCount = GameSymbol::TouchCount;
 std::atomic<bool> mapVisible;
 std::atomic<bool> gestureReady;
 DesktopMapTouchState drag;
@@ -25,12 +25,12 @@ bool ValidateMapGesture() {
     void *touch = FindClass("UnityEngine.InputLegacyModule.dll", "UnityEngine", "Touch");
     if (!input) input = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Input");
     if (!touch) touch = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Touch");
-    auto matches = [](void *method, uintptr_t address) {
-        return method && *static_cast<void **>(method) == GameAddress<void *>(address);
+    auto matches = [](void *method, GameSymbol address) {
+        return method && MethodCode(method) == GameAddress<void *>(address);
     };
     return matches(FindMethod(easy, "Update", 0), gestureUpdate) &&
-        matches(FindMethod(input, "get_touchCount", 0), 0x10ECB7F9C) &&
-        matches(FindMethod(input, "GetTouch", 1), 0x10ECB7FA0) &&
+        matches(FindMethod(input, "get_touchCount", 0), GameSymbol::UnityTouchCountMethod) &&
+        matches(FindMethod(input, "GetTouch", 1), GameSymbol::UnityGetTouchMethod) &&
         HasField(touch, 16, "Int32") && HasField(touch, 20, "Vector2") &&
         HasField(touch, 36, "Vector2") && HasField(touch, 52, "TouchPhase") &&
         HasField(touch, 80, "Single");
@@ -105,11 +105,10 @@ void SetMapPageActive(bool active) {
 bool MapPageActive() { return mapVisible.load(); }
 
 void InitializeMapDrag() {
-    gpmMapGestureContinuation = GameAddress<void *>(gestureUpdate + 16);
-    gpmTouchImageContinuation = GameAddress<void *>(touchImage + 16);
-    void **slots = GameAddress<void **>(InputSlots);
-    slots[10] = reinterpret_cast<void *>(UpdateMapGesture);
-    slots[11] = reinterpret_cast<void *>(TouchImage);
-    slots[12] = reinterpret_cast<void *>(TouchCount);
+    gpmMapGestureContinuation = GameAddress<void *>(gestureUpdate, GameHookSize);
+    gpmTouchImageContinuation = GameAddress<void *>(touchImage, GameHookSize);
+    GameHookSlot(GameHook::MapGesture) = reinterpret_cast<void *>(UpdateMapGesture);
+    GameHookSlot(GameHook::TouchImage) = reinterpret_cast<void *>(TouchImage);
+    GameHookSlot(GameHook::TouchCountCall) = reinterpret_cast<void *>(TouchCount);
 }
 }

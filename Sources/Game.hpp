@@ -1,23 +1,28 @@
 #pragma once
 
 #import <UIKit/UIKit.h>
+#include "GameLayouts.hpp"
 #include <array>
 #include <cstdint>
 
 namespace PadMode {
 
-// Addresses are from the CN 7.2.0 build 1257 profile in Paimonia and GDM.
-// The packaging script pins the executable UUID, architecture and hook bytes.
-inline constexpr uintptr_t InputUpdateAddress = 0x10F31C9C0;
-inline constexpr uintptr_t ControllerLayoutAddress = 0x1022E8F38;
-inline constexpr uintptr_t InputSlots = 0x11633FF00;
-
 extern intptr_t gameSlide;
 extern bool supportedGame;
+extern const GameLayout *gameLayout;
 
 template <typename T>
-T GameAddress(uintptr_t address) {
-    return reinterpret_cast<T>(address + gameSlide);
+T GameAddress(GameSymbol symbol, size_t offset = 0) {
+    return reinterpret_cast<T>(gameLayout->addresses[static_cast<size_t>(symbol)] + gameSlide + offset);
+}
+
+inline const ManagedLayout &GameMembers() { return gameLayout->managed; }
+inline void *&GameHookSlot(GameHook hook) {
+    return GameAddress<void **>(GameSymbol::InputSlots)[static_cast<size_t>(hook)];
+}
+
+inline void *MethodCode(void *method) {
+    return method ? static_cast<void **>(method)[GameMembers().methodCodeWord] : nullptr;
 }
 
 void Log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);

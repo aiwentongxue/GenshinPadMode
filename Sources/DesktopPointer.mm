@@ -119,8 +119,7 @@ static GPMDesktopPointer *desktopPointer;
 
 namespace PadMode {
 namespace {
-constexpr uintptr_t cursorTextureAddress = 0x10FE542DC;
-constexpr size_t cursorTextureSlot = 8;
+constexpr GameSymbol cursorTextureAddress = GameSymbol::CursorTexture;
 
 void SetCursorTexture(void *texture, const float *hotspot, int mode, float unused) {
     // Keep Unity's native call and use its own texture for the iPad cursor.
@@ -151,8 +150,8 @@ void SetCursorTexture(void *texture, const float *hotspot, int mode, float unuse
 }
 
 void InitializeDesktopPointer() {
-    gpmCursorTextureContinuation = GameAddress<void *>(cursorTextureAddress + 16);
-    GameAddress<void **>(InputSlots)[cursorTextureSlot] = reinterpret_cast<void *>(SetCursorTexture);
+    gpmCursorTextureContinuation = GameAddress<void *>(cursorTextureAddress, GameHookSize);
+    GameHookSlot(GameHook::CursorTexture) = reinterpret_cast<void *>(SetCursorTexture);
 }
 
 void UpdateDesktopPointer(UIView *view, PointerUse use, CGPoint position, bool positionKnown) {

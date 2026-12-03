@@ -6,6 +6,10 @@ namespace {
 constexpr CGFloat buttonSize = 44;
 constexpr CGFloat buttonMargin = 14;
 NSString *const positionKey = @"GPM.SettingsPosition";
+NSString *SettingsTitle(UIView *view) {
+    return view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone ?
+        @"图像设置" : @"iPad 图像设置";
+}
 }
 
 @interface GPMSettings : NSObject
@@ -33,7 +37,8 @@ NSString *const positionKey = @"GPM.SettingsPosition";
 
 - (CGRect)movementBounds:(UIView *)view {
     CGRect safe = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
-    const CGFloat padding = buttonSize / 2 + buttonMargin;
+    const bool phone = view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+    const CGFloat padding = buttonSize / 2 + (phone ? 8 : buttonMargin);
     return CGRectInset(safe, std::min(padding, CGRectGetWidth(safe) / 2),
                             std::min(padding, CGRectGetHeight(safe) / 2));
 }
@@ -81,7 +86,7 @@ NSString *const positionKey = @"GPM.SettingsPosition";
     configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     self.button = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
     [self.button addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
-    self.button.accessibilityLabel = @"iPad 图像设置";
+    self.button.accessibilityLabel = SettingsTitle(view);
     self.button.accessibilityHint = @"轻点打开，拖动可移动按钮";
     self.button.accessibilityIdentifier = @"GPM.Settings";
     self.button.frame = CGRectMake(0, 0, buttonSize, buttonSize);
@@ -134,7 +139,7 @@ NSString *const positionKey = @"GPM.SettingsPosition";
 - (void)open {
     UIViewController *root = PadMode::GameWindow().rootViewController;
     if (!root || root.presentedViewController) return;
-    UIAlertController *panel = [UIAlertController alertControllerWithTitle:@"iPad 图像设置"
+    UIAlertController *panel = [UIAlertController alertControllerWithTitle:SettingsTitle(self.button.superview)
         message:PadMode::Diagnostics() preferredStyle:UIAlertControllerStyleActionSheet];
     UIAlertAction *scale = [UIAlertAction actionWithTitle:@"渲染精度…" style:UIAlertActionStyleDefault
         handler:^(__unused UIAlertAction *action) {

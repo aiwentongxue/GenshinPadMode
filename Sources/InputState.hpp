@@ -12,10 +12,12 @@ namespace PadMode {
 
 enum class PointerUse { System, Camera, Menu, Option, Shortcut, NativeMenu };
 
-constexpr PointerUse GamePointerUse(PointerUse previous, bool cameraActive, bool nativeMenu, bool optionHeld, bool tabHeld) {
+constexpr PointerUse GamePointerUse(PointerUse previous, bool cameraActive, bool nativeMenu,
+                                    bool optionHeld, bool tabHeld, bool systemPosition = true) {
     if (tabHeld) return PointerUse::Shortcut;
     if (cameraActive) return optionHeld ? PointerUse::Option : PointerUse::Camera;
-    if (nativeMenu || previous == PointerUse::System || previous == PointerUse::NativeMenu) return PointerUse::NativeMenu;
+    if (systemPosition && (nativeMenu || previous == PointerUse::System || previous == PointerUse::NativeMenu))
+        return PointerUse::NativeMenu;
     return PointerUse::Menu;
 }
 

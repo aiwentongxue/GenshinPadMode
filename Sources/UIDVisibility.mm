@@ -3,7 +3,8 @@
 #include <algorithm>
 
 extern "C" {
-__attribute__((visibility("hidden"))) void *gpmUIDCanvasPage;
+__attribute__((visibility("hidden"))) void *gpmUIDCanvasStatics;
+__attribute__((visibility("hidden"))) uintptr_t gpmUIDCanvasMemberOffset;
 __attribute__((visibility("hidden"))) void *gpmUIDCanvasContinuation;
 void GPMOriginalUIDCanvas(void *method);
 }
@@ -11,9 +12,7 @@ void GPMOriginalUIDCanvas(void *method);
 namespace PadMode {
 namespace {
 
-constexpr uintptr_t canvasRenderAddress = 0x10ED4F1D8;
-constexpr uintptr_t canvasClassPage = 0x115BA0000;
-constexpr size_t canvasRenderSlot = 13;
+constexpr GameSymbol canvasRenderAddress = GameSymbol::UIDCanvas;
 NSString *const preference = @"GPM.HideUID";
 bool hidesUID;
 double nextRestore;
@@ -49,7 +48,7 @@ void UpdateUIDVisibility() {
         textType = ManagedTypeObject(FindClass("UnityEngine.UI.dll", "UnityEngine.UI", "Text"));
         if (!findObject || !getComponent || !textType) return;
     }
-    const auto string = GameAddress<void *(*)(const char *)>(0x10EE12028);
+    const auto string = GameAddress<void *(*)(const char *)>(GameSymbol::StringNew);
     for (auto &label : labels) {
         if (!hidesUID && !label.hiddenInstance) continue;
         void *path[] = {string(label.path)};
@@ -92,9 +91,10 @@ void RenderCanvas(void *method) {
 }  // namespace
 
 void InitializeUIDVisibility() {
-    gpmUIDCanvasPage = GameAddress<void *>(canvasClassPage);
-    gpmUIDCanvasContinuation = GameAddress<void *>(canvasRenderAddress + 16);
-    GameAddress<void **>(InputSlots)[canvasRenderSlot] = reinterpret_cast<void *>(RenderCanvas);
+    gpmUIDCanvasStatics = GameAddress<void *>(GameSymbol::OwnerStatics);
+    gpmUIDCanvasMemberOffset = GameMembers().uidCanvas;
+    gpmUIDCanvasContinuation = GameAddress<void *>(canvasRenderAddress, GameHookSize);
+    GameHookSlot(GameHook::UIDCanvas) = reinterpret_cast<void *>(RenderCanvas);
 }
 
 void StartUIDVisibility() {

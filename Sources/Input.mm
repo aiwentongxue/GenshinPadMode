@@ -90,20 +90,21 @@ struct MouseModule {
 } mouseModule;
 
 Owners ResolveOwners() {
-    char *statics = *GameAddress<char **>(0x115BA0C08);
+    const auto &members = GameMembers();
+    char *statics = *GameAddress<char **>(GameSymbol::OwnerStatics);
     if (!statics) return {};
-    char *owner = Field<char *>(statics, 0x8DA0);
-    char *ui = Field<char *>(statics, 0x8D90);
+    char *owner = Field<char *>(statics, members.inputOwnerStatic);
+    char *ui = Field<char *>(statics, members.uiOwnerStatic);
     if (!HasType(owner, "MHCNPJOGAGH") || !HasType(ui, "BOMCNPDGJOP")) return {};
     static void *verifiedOwner;
     static void *verifiedUI;
     void *ownerType = Field<void *>(owner, 0);
     void *uiType = Field<void *>(ui, 0);
     if (verifiedOwner != ownerType || verifiedUI != uiType) {
-        if (!HasField(ownerType, 240, "MihoyoHybridInput") ||
-            !HasField(ownerType, 288, "MihoyoStandaloneInputModule") ||
-            !HasField(ownerType, 304, "HBPCBEIMOCC") ||
-            !HasField(uiType, 912, "KIJKMLMBKCB")) return {};
+        if (!HasField(ownerType, members.hybrid, "MihoyoHybridInput") ||
+            !HasField(ownerType, members.module, "MihoyoStandaloneInputModule") ||
+            !HasField(ownerType, members.inputMode, "HBPCBEIMOCC") ||
+            !HasField(uiType, members.uiLayout, "KIJKMLMBKCB")) return {};
         verifiedOwner = ownerType;
         verifiedUI = uiType;
     }
@@ -132,12 +133,15 @@ bool EnableDevice(void *device, const char *type) {
 }
 
 void RestoreDesktopDevices(Owners owner) {
-    if (!HasField(Field<void *>(owner.input, 0), 56, "JGAPEPKBJJP")) return;
-    void *input = Field<void *>(owner.input, 56);
-    if (!HasType(input, "JGAPEPKBJJP") || !HasField(Field<void *>(input, 0), 144, "Player")) return;
-    void *player = Field<void *>(input, 144);
-    if (!HasType(player, "Player") || !HasField(Field<void *>(player, 0), 32, "ControllerHelper")) return;
-    void *controllers = Field<void *>(player, 32);
+    const auto &members = GameMembers();
+    if (!HasField(Field<void *>(owner.input, 0), members.gameInput, "JGAPEPKBJJP")) return;
+    void *input = Field<void *>(owner.input, members.gameInput);
+    if (!HasType(input, "JGAPEPKBJJP") ||
+        !HasField(Field<void *>(input, 0), members.player, "Player")) return;
+    void *player = Field<void *>(input, members.player);
+    if (!HasType(player, "Player") ||
+        !HasField(Field<void *>(player, 0), members.controllerHelper, "ControllerHelper")) return;
+    void *controllers = Field<void *>(player, members.controllerHelper);
     if (!HasType(controllers, "ControllerHelper")) return;
     bool hasKeyboard = true, hasMouse = true;
     if (ReadBool(controllers, "get_hasKeyboard", hasKeyboard) && !hasKeyboard)
@@ -146,7 +150,7 @@ void RestoreDesktopDevices(Owners owner) {
         WriteBool(controllers, "set_hasMouse", true);
     const bool keyboard = EnableDevice(Property(controllers, "get_Keyboard"), "Keyboard");
     const bool mouse = EnableDevice(Property(controllers, "get_Mouse"), "Mouse");
-    const bool module = EnableDevice(Field<void *>(owner.input, 288), "MihoyoStandaloneInputModule");
+    const bool module = EnableDevice(Field<void *>(owner.input, members.module), "MihoyoStandaloneInputModule");
     static int previous = -1;
     int ready = keyboard | (mouse << 1) | (module << 2);
     if (ready != previous) {
@@ -156,8 +160,9 @@ void RestoreDesktopDevices(Owners owner) {
 }
 
 void ConfigureMouseModule(Owners owner, bool desktop) {
-    void *module = Field<void *>(owner.input, 288);
-    void *hybrid = Field<void *>(owner.input, 240);
+    const auto &members = GameMembers();
+    void *module = Field<void *>(owner.input, members.module);
+    void *hybrid = Field<void *>(owner.input, members.hybrid);
     if (mouseModule.module && (module != mouseModule.module || hybrid != mouseModule.hybrid))
         mouseModule = {};
     if (!HasType(module, "MihoyoStandaloneInputModule") || !HasType(hybrid, "MihoyoHybridInput")) return;
@@ -250,6 +255,9 @@ void RefreshPointerLockIfNeeded() {
 }
 
 void UpdatePointerRequest() {
+    UIView *view = pointerHost.viewIfLoaded;
+    UIPointerLockState *lock = view.window.windowScene.pointerLockState;
+    const bool phone = view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     PointerUse next = PointerUse::System;
     const bool usesGamePointer = pointerHost && DesktopInput() && HasDesktopMouse();
     bool changed;
@@ -261,19 +269,18 @@ void UpdatePointerRequest() {
             const bool cameraActive = !nativeMenu && !MapPageActive() &&
                 hasWorld && (hasGameplayHUD || !gameCursorVisible);
             const bool optionHeld = state.delivered[307] || state.delivered[308];
+            const bool systemPosition = !phone || state.systemPointerPosition.has_value();
             next = loadingScreenVisible ? PointerUse::Camera :
-                GamePointerUse(pointerUse, cameraActive, nativeMenu, optionHeld, state.delivered[9]);
+                GamePointerUse(pointerUse, cameraActive, nativeMenu, optionHeld, state.delivered[9], systemPosition);
         }
         changed = next != pointerUse;
         state.setPointerUse(pointerUse, next);
         pointerUse = next;
     }
-    UIView *view = pointerHost.viewIfLoaded;
-    UIPointerLockState *lock = view.window.windowScene.pointerLockState;
     const bool acceptsAbsolute = AcceptsAbsolutePointer(next, lock.locked);
     if (hover.enabled != acceptsAbsolute) hover.enabled = acceptsAbsolute;
     DrawDesktopPointer();
-    const bool requested = WantsPointerLock(next);
+    const bool requested = lock && WantsPointerLock(next);
     if (requestLock != requested) {
         requestLock = requested;
         nextPointerRetry = 0;
@@ -314,30 +321,17 @@ UIViewController *PointerLockChild(UIViewController *controller, SEL selector) {
     return originalPointerLockChild ? originalPointerLockChild(controller, selector) : nil;
 }
 
-bool SetInputMode(InputMode mode) {
-    UIWindow *window = GameWindow();
-    if (!inputReady || !foreground || !enteredWorld || textInput || !window.isKeyWindow ||
-        window.rootViewController.presentedViewController) return false;
-    if (mode == liveMode) return true;
-    Owners owner = ResolveOwners();
-    if (!owner.input) return false;
-    void *entry = FindMethod(Field<void *>(owner.input, 0), "IGKCDAAKAOI", 2);
-    if (!entry || Field<void *>(entry, 0) != GameAddress<void *>(0x103824200)) return false;
-    int selected = static_cast<int>(mode);
-    int layout = mode == InputMode::Touch ? touchLayout : mode == InputMode::KeyboardMouse ? 1 : 2;
-    if (layout < 0 || layout > 3) return false;
-    RememberHUDPadding(liveMode);
-    if (liveMode == InputMode::KeyboardMouse) {
-        ConfigureMouseModule(owner, false);
-    }
-    void *args[] = {&layout, &selected};
-    bool ok;
-    void *result = Call(entry, owner.input, args, &ok);
-    if (!ok || !result || !Field<bool>(result, 16) ||
-        Field<int>(owner.input, 304) != selected || Field<int>(owner.ui, 912) != layout) {
-        if (liveMode == InputMode::KeyboardMouse) ConfigureMouseModule(owner, true);
-        return false;
-    }
+int LayoutForMode(InputMode mode) {
+    if (mode == InputMode::Touch) return touchLayout >= 0 ? touchLayout : 0;
+    return mode == InputMode::KeyboardMouse ? 1 : 2;
+}
+
+bool GameSelectedMode(Owners owner, InputMode mode) {
+    return owner.input && Field<int>(owner.input, GameMembers().inputMode) == static_cast<int>(mode) &&
+        Field<int>(owner.ui, GameMembers().uiLayout) == LayoutForMode(mode);
+}
+
+void FinishInputMode(Owners owner, InputMode mode) {
     liveMode = mode;
     ++selectionTicket;
     ClearInput();
@@ -349,7 +343,33 @@ bool SetInputMode(InputMode mode) {
     UpdatePointerRequest();
     RefreshTouchButton(mode);
     RestoreHUDPadding(mode);
-    Log(@"input mode=%s layout=%d", InputName(), layout);
+    Log(@"input mode=%s layout=%d", InputName(), LayoutForMode(mode));
+}
+
+bool SetInputMode(InputMode mode) {
+    UIWindow *window = GameWindow();
+    if (!inputReady || !foreground || !enteredWorld || textInput || !window.isKeyWindow ||
+        window.rootViewController.presentedViewController) return false;
+    if (mode == liveMode) return true;
+    Owners owner = ResolveOwners();
+    if (!owner.input) return false;
+    void *entry = FindMethod(Field<void *>(owner.input, 0), "IGKCDAAKAOI", 2);
+    if (MethodCode(entry) != GameAddress<void *>(GameSymbol::SwitchInputLayout)) return false;
+    int selected = static_cast<int>(mode);
+    int layout = LayoutForMode(mode);
+    if (layout < 0 || layout > 3) return false;
+    RememberHUDPadding(liveMode);
+    if (liveMode == InputMode::KeyboardMouse) {
+        ConfigureMouseModule(owner, false);
+    }
+    void *args[] = {&layout, &selected};
+    bool ok;
+    void *result = Call(entry, owner.input, args, &ok);
+    if (!ok || !result || !Field<bool>(result, 16) || !GameSelectedMode(owner, mode)) {
+        if (liveMode == InputMode::KeyboardMouse) ConfigureMouseModule(owner, true);
+        return false;
+    }
+    FinishInputMode(owner, mode);
     return true;
 }
 
@@ -708,7 +728,7 @@ unsigned ControllerActivity(GCController *controller) {
 
 void NativeInputUpdate(char *manager) {
     if (nativeFrames++ == 0) Log(@"native input update main_thread=%d", NSThread.isMainThread);
-    const auto setKey = GameAddress<void (*)(void *, int, bool)>(0x10F31CAE0);
+    const auto setKey = GameAddress<void (*)(void *, int, bool)>(GameSymbol::SetKey);
     std::vector<std::pair<int, bool>> edges;
     bool desktop, zero, position;
     int width, height;
@@ -780,7 +800,7 @@ bool DesktopControllerLayout(int layout, void *method) {
 
 bool MousePresent() {
     if (liveMode == InputMode::KeyboardMouse && (availableDevices.load() & 2) != 0) return true;
-    return GameAddress<bool (*)()>(0x107D748F4)();
+    return GameAddress<bool (*)()>(GameSymbol::HasMouse)();
 }
 
 void DeviceRemoved(NSNotification *event) {
@@ -907,8 +927,8 @@ void RefreshInput() {
         }
         return;
     }
-    int actual = Field<int>(owner.input, 304);
-    if (actual == 0 && touchLayout < 0) touchLayout = Field<int>(owner.ui, 912);
+    int actual = Field<int>(owner.input, GameMembers().inputMode);
+    if (actual == 0 && touchLayout < 0) touchLayout = Field<int>(owner.ui, GameMembers().uiLayout);
     if (now >= nextRefresh) {
         nextRefresh = now + 0.35;
         RefreshDevices();
@@ -960,9 +980,15 @@ void RefreshInput() {
         }
         if (enteredWorld) RefreshTouchButton(liveMode.load());
     }
-    if (!inputReady && touchLayout >= 0 && nativeFrames) {
-        inputReady = true;
-        Log(@"input ready native_touch_layout=%d", touchLayout);
+    if (!inputReady && nativeFrames) {
+        const auto initial = static_cast<InputMode>(actual);
+        const bool known = initial == InputMode::Touch || initial == InputMode::KeyboardMouse ||
+            initial == InputMode::Controller;
+        if (known && GameSelectedMode(owner, initial)) {
+            inputReady = true;
+            if (initial != liveMode) FinishInputMode(owner, initial);
+            Log(@"input ready native_touch_layout=%d initial=%s", LayoutForMode(InputMode::Touch), InputName());
+        }
     }
     if (!enteredWorld || textInput) return;
     SynchronizeDelivery();
@@ -1010,8 +1036,16 @@ bool InputDeviceAvailable(InputMode mode) {
 
 static void TryMenuSelection(InputMode selection, uint64_t ticket, unsigned attempt) {
     if (ticket != selectionTicket || !InputDeviceAvailable(selection)) return;
-    if (SetInputMode(selection) || attempt == 8) {
-        Log(@"input menu applied=%d mode=%s", liveMode == selection, InputName());
+    Owners owner = ResolveOwners();
+    if (GameSelectedMode(owner, selection)) {
+        FinishInputMode(owner, selection);
+        Log(@"input menu applied=1 mode=%s layout=%d", InputName(), LayoutForMode(selection));
+        return;
+    }
+    if (attempt == 8) {
+        const int actual = owner.input ? Field<int>(owner.input, GameMembers().inputMode) : -1;
+        const int layout = owner.ui ? Field<int>(owner.ui, GameMembers().uiLayout) : -1;
+        Log(@"input menu applied=0 requested=%d actual=%d layout=%d", static_cast<int>(selection), actual, layout);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -1030,19 +1064,18 @@ void SelectInputFromMenu(InputMode mode) {
         if (!root || root.presentedViewController) return;
         NSString *name = mode == InputMode::Controller ? @"手柄" : @"键盘或鼠标";
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"连接控制设备"
-            message:[NSString stringWithFormat:@"请先在 iPad 上连接%@。", name] preferredStyle:UIAlertControllerStyleAlert];
+            message:[NSString stringWithFormat:@"请先在设备上连接%@。", name] preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
         [root presentViewController:alert animated:YES completion:nil];
     });
 }
 
 void InitializeInput() {
-    gpmInputContinuation = GameAddress<void *>(InputUpdateAddress + 16);
-    gpmControllerContinuation = GameAddress<void *>(ControllerLayoutAddress + 16);
-    void **slots = GameAddress<void **>(InputSlots);
-    slots[0] = reinterpret_cast<void *>(NativeInputUpdate);
-    slots[1] = reinterpret_cast<void *>(DesktopControllerLayout);
-    slots[7] = reinterpret_cast<void *>(MousePresent);
+    gpmInputContinuation = GameAddress<void *>(GameSymbol::InputUpdate, GameHookSize);
+    gpmControllerContinuation = GameAddress<void *>(GameSymbol::ControllerLayout, GameHookSize);
+    GameHookSlot(GameHook::InputUpdate) = reinterpret_cast<void *>(NativeInputUpdate);
+    GameHookSlot(GameHook::ControllerLayout) = reinterpret_cast<void *>(DesktopControllerLayout);
+    GameHookSlot(GameHook::MousePresentCall) = reinterpret_cast<void *>(MousePresent);
     activePatch = true;
     InstallPointerLockPreferences(objc_getClass("UnityDefaultViewController"));
 }

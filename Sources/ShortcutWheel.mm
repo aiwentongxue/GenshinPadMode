@@ -13,14 +13,7 @@ void GPMOriginalShortcutWheel(void *, PadMode::WheelPosition, void *);
 
 namespace PadMode {
 namespace {
-constexpr uintptr_t wheelInputAddress = 0x108CACE6C;
-constexpr size_t wheelInputSlot = 9;
-constexpr size_t wheelDialogOffset = 568;
-#if defined(GPM_DEVICE_TESTS)
-constexpr size_t wheelSelectionOffset = 632;
-#endif
-constexpr size_t wheelModeOffset = 636;
-constexpr size_t wheelPositionOffset = 644;
+constexpr GameSymbol wheelInputAddress = GameSymbol::ShortcutWheel;
 constexpr size_t wheelCursorOffset = 248;
 
 struct WheelRect { float x, y, width, height; };
@@ -88,6 +81,7 @@ bool PositionInWheel(void *dialog, WheelPosition screen, WheelPosition &position
 }
 
 void UpdateShortcutWheel(void *context, WheelPosition delta, void *method) {
+    const auto &members = GameMembers();
     WheelPosition screen;
     if (!context || !NSThread.isMainThread || !ShortcutPointerPosition(screen.x, screen.y)) {
         GPMOriginalShortcutWheel(context, delta, method);
@@ -98,22 +92,22 @@ void UpdateShortcutWheel(void *context, WheelPosition delta, void *method) {
     void *type = Type(context);
     if (type != checkedContext) {
         checkedContext = type;
-        contextValid = HasField(type, wheelModeOffset, "HBPCBEIMOCC") &&
-            HasField(type, wheelDialogOffset, "MonoInLevelVirtualDialDialog") &&
-            HasField(type, wheelPositionOffset, "Vector2");
+        contextValid = HasField(type, members.wheelMode, "HBPCBEIMOCC") &&
+            HasField(type, members.wheelDialog, "MonoInLevelVirtualDialDialog") &&
+            HasField(type, members.wheelPosition, "Vector2");
         Log(@"shortcut wheel fields verified=%d", contextValid);
     }
     WheelPosition position;
-    const bool mapped = contextValid && Field<int>(context, wheelModeOffset) == 2 &&
-        PositionInWheel(Field<void *>(context, wheelDialogOffset), screen, position);
+    const bool mapped = contextValid && Field<int>(context, members.wheelMode) == 2 &&
+        PositionInWheel(Field<void *>(context, members.wheelDialog), screen, position);
     if (mapped) {
-        const auto previous = Field<WheelPosition>(context, wheelPositionOffset);
+        const auto previous = Field<WheelPosition>(context, members.wheelPosition);
         delta = {position.x - previous.x, position.y - previous.y};
     }
     GPMOriginalShortcutWheel(context, delta, method);
 #if defined(GPM_DEVICE_TESTS)
     if (mapped) {
-        const int selection = Field<int>(context, wheelSelectionOffset);
+        const int selection = Field<int>(context, members.wheelSelection);
         static int previousSelection = -2;
         if (previousSelection != selection) {
             previousSelection = selection;
@@ -125,7 +119,7 @@ void UpdateShortcutWheel(void *context, WheelPosition delta, void *method) {
 }
 
 void InitializeShortcutWheel() {
-    gpmShortcutWheelContinuation = GameAddress<void *>(wheelInputAddress + 16);
-    GameAddress<void **>(InputSlots)[wheelInputSlot] = reinterpret_cast<void *>(UpdateShortcutWheel);
+    gpmShortcutWheelContinuation = GameAddress<void *>(wheelInputAddress, GameHookSize);
+    GameHookSlot(GameHook::ShortcutWheel) = reinterpret_cast<void *>(UpdateShortcutWheel);
 }
 }

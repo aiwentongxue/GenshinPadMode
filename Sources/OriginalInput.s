@@ -1,5 +1,5 @@
-// The copied stack instructions are position independent and verified by
-// package.py against Genshin CN 7.2.0 build 1257 before the test app is signed.
+// The shared entry instructions are validated by the iOS layout fingerprints
+// before the test app is signed.
 .text
 .p2align 2
 
@@ -94,10 +94,13 @@ _GPMOriginalTouchImage:
 .globl _GPMOriginalUIDCanvas
 .private_extern _GPMOriginalUIDCanvas
 _GPMOriginalUIDCanvas:
-    // Restore the original ADRP target using the relocated game page.
-    adrp x16, _gpmUIDCanvasPage@PAGE
-    ldr x8, [x16, _gpmUIDCanvasPage@PAGEOFF]
-    .long 0x91302108, 0xf9400108, 0xf9508908
+    // Load the same managed static field as the selected game's original entry.
+    adrp x16, _gpmUIDCanvasStatics@PAGE
+    ldr x8, [x16, _gpmUIDCanvasStatics@PAGEOFF]
+    ldr x8, [x8]
+    adrp x16, _gpmUIDCanvasMemberOffset@PAGE
+    ldr x16, [x16, _gpmUIDCanvasMemberOffset@PAGEOFF]
+    ldr x8, [x8, x16]
     adrp x16, _gpmUIDCanvasContinuation@PAGE
     ldr x16, [x16, _gpmUIDCanvasContinuation@PAGEOFF]
     br x16

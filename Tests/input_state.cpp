@@ -14,6 +14,8 @@ int main() {
     static_assert(GamePointerUse(PointerUse::Menu, false, false, true, false) == PointerUse::Menu);
     static_assert(GamePointerUse(PointerUse::Menu, false, true, false, false) == PointerUse::NativeMenu);
     static_assert(GamePointerUse(PointerUse::NativeMenu, false, false, true, false) == PointerUse::NativeMenu);
+    static_assert(GamePointerUse(PointerUse::NativeMenu, false, true, false, false, false) == PointerUse::Menu);
+    static_assert(GamePointerUse(PointerUse::Camera, true, false, true, false, false) == PointerUse::Option);
     static_assert(GamePointerUse(PointerUse::Option, true, false, true, true) == PointerUse::Shortcut);
     static_assert(PadMode::WantsPointerLock(PointerUse::Camera));
     static_assert(PadMode::WantsPointerLock(PointerUse::Menu));
