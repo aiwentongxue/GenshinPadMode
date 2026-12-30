@@ -294,7 +294,8 @@ bool UpdateFrameConditions(bool world,int gameFPS,uint64_t nativePresentations) 
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     bool wasPaused=thermalPacing.paused;
     const auto heat=NSProcessInfo.processInfo.thermalState;
-    const bool measure=thermalPacing.update(starSelected,eligible,heat>=NSProcessInfoThermalStateSerious,
+    const bool measuringWorld=eligible && (wasPaused || InterpolationActive());
+    const bool measure=thermalPacing.update(starSelected,measuringWorld,heat>=NSProcessInfoThermalStateSerious,
         CACurrentMediaTime(),nativePresentations);
     const bool run=eligible && !thermalPacing.paused;
     if (run) {
@@ -331,8 +332,8 @@ NSString *FrameMenuStatus() {
     if (!starSelected) return @"在游戏的「图像 → 帧率」中选择 120* 可开启 ANR 帧生成。";
     if (thermalPacing.paused) {
         if (NSProcessInfo.processInfo.thermalState>=NSProcessInfoThermalStateSerious)
-            return @"120* 已选中。设备发热且原帧率下降，已暂停插帧。降温并稳定后自动恢复。";
-        return @"120* 已选中。设备已降温，原帧率稳定后会自动恢复插帧。";
+            return @"120* 已选中。设备发热，已暂停插帧。降温后原帧率连续约 8 秒达到 56 FPS 将自动恢复。";
+        return @"120* 已选中。原帧率偏低，已暂停插帧。原帧率连续约 8 秒达到 56 FPS 将自动恢复。";
     }
     return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";
 }

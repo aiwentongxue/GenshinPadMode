@@ -13,7 +13,7 @@ int main() {
             count+=rate;
             return heat.update(selected,world,hot,now,count);
         };
-        for (int i=0;i<20;++i) assert(!window(40,false) && !heat.paused);
+        for (int i=0;i<20;++i) assert(!window(40,false,true,false) && !heat.paused);
         assert(window(44));
         assert(window(44) && window(44));
         assert(window(52) && !heat.paused);
@@ -37,6 +37,16 @@ int main() {
         for (int i=0;i<20;++i) assert(window(0) && !heat.paused);
         assert(heat.update(true,true,true,now-1,1));
         assert(!heat.update(true,true,true,NAN,2) && !heat.paused);
+        // A real GPU-bound sequence had 30 game frames per second while
+        // nominal. Ignore a transient dip, then pause on sustained load.
+        for (int i=0;i<5;++i) assert(window(30,false) && !heat.paused);
+        assert(window(60,false));
+        for (int i=0;i<4;++i) assert(window(30,false) && !heat.paused);
+        assert(!window(30,false) && heat.paused);
+        for (int i=0;i<12;++i) assert(window(54,false) && heat.paused);
+        assert(!window(60,true) && heat.paused);
+        for (int i=0;i<8;++i) assert(window(60,false) && heat.paused);
+        assert(!window(60,false) && !heat.paused);
     }
     FramePolicy policy{};
     {

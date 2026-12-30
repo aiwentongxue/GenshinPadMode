@@ -6,7 +6,7 @@ namespace anr {
 // One presentation per original game drawable. The extra ANR drawable
 // must never count towards the input cadence, even if it was presented.
 struct ThermalPacing {
-    static constexpr double slow=52, stable=56, pauseSeconds=3, resumeSeconds=8;
+    static constexpr double slow=52, stable=56, hotSeconds=3, slowSeconds=5, resumeSeconds=8;
     bool paused=false;
     double start=-1, consecutive=0, fps=0;
     uint64_t first=0;
@@ -19,7 +19,7 @@ struct ThermalPacing {
     // No toggling for isolated slow frames, menus or time spent suspended.
     bool update(bool selected,bool gameplay,bool hot,double now,uint64_t frames) {
         if (!selected) paused=false;
-        if (!selected || !gameplay || hot==paused || !std::isfinite(now) || now<0) {
+        if (!selected || !gameplay || (hot && paused) || !std::isfinite(now) || now<0) {
             interrupt();
             return false;
         }
@@ -36,7 +36,9 @@ struct ThermalPacing {
         start=now;
         const bool qualifying=paused ? fps>=stable : (fps>0 && fps<slow);
         consecutive=qualifying ? consecutive+dt : 0;
-        if (consecutive<(paused ? resumeSeconds : pauseSeconds)) return true;
+        // GPU load can halve the input rate while the OS still reports
+        // nominal temperature. Allow a longer grace period in that case.
+        if (consecutive<(paused ? resumeSeconds : (hot ? hotSeconds : slowSeconds))) return true;
         paused=!paused;
         interrupt();
         return false;
