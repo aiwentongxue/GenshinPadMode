@@ -1,0 +1,39 @@
+#pragma once
+#include <array>
+
+namespace PadMode {
+enum class Capability { Unknown, Native, Absent };
+struct FramePolicy {
+    Capability rate = Capability::Unknown, spatial = Capability::Unknown;
+    bool highRefresh = false, scaler = false;
+    bool taaEnabled = false, spatialEnabled = false, model = false, scene = false;
+    bool add120() const { return highRefresh && rate == Capability::Absent; }
+    bool offerSpatial() const { return scaler && spatial == Capability::Absent; }
+    bool offerANR() const { return highRefresh && taaEnabled && spatialEnabled && model && scene; }
+};
+
+// Keep Unity's original indices. Extra choices are presentation only.
+struct FrameMenu {
+    int original = 0, sixty = -1, normal120 = -1, interpolated = -1;
+    bool read(const int *native, int count, const FramePolicy &policy) {
+        *this = {};
+        if (!native || count < 2 || count > 12) return false;
+        for (int i = 0; i < count; ++i) {
+            if (native[i] <= 0 || native[i] > 240) return false;
+            for (int j = 0; j < i; ++j) if (native[j] == native[i]) return false;
+            if (native[i] == 60) sixty = i;
+            if (native[i] == 120) normal120 = i;
+        }
+        if (sixty < 0) return false;
+        original = count;
+        if (normal120 < 0 && policy.add120()) normal120 = count++;
+        if (policy.offerANR()) interpolated = count;
+        return true;
+    }
+    int nativeIndex(int selected) const {
+        if (selected < 0) return -1;
+        if (selected < original) return selected;
+        return selected == interpolated || selected == normal120 ? sixty : -1;
+    }
+};
+} // namespace PadMode

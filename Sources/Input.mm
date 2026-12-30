@@ -95,7 +95,7 @@ Owners ResolveOwners() {
     if (!statics) return {};
     char *owner = Field<char *>(statics, members.inputOwnerStatic);
     char *ui = Field<char *>(statics, members.uiOwnerStatic);
-    if (!HasType(owner, "MHCNPJOGAGH") || !HasType(ui, "BOMCNPDGJOP")) return {};
+    if (!HasType(owner, GameNames().inputOwner) || !HasType(ui, GameNames().uiOwner)) return {};
     static void *verifiedOwner;
     static void *verifiedUI;
     void *ownerType = Field<void *>(owner, 0);
@@ -103,8 +103,8 @@ Owners ResolveOwners() {
     if (verifiedOwner != ownerType || verifiedUI != uiType) {
         if (!HasField(ownerType, members.hybrid, "MihoyoHybridInput") ||
             !HasField(ownerType, members.module, "MihoyoStandaloneInputModule") ||
-            !HasField(ownerType, members.inputMode, "HBPCBEIMOCC") ||
-            !HasField(uiType, members.uiLayout, "KIJKMLMBKCB")) return {};
+            !HasField(ownerType, members.inputMode, GameNames().inputMode) ||
+            !HasField(uiType, members.uiLayout, GameNames().uiLayout)) return {};
         verifiedOwner = ownerType;
         verifiedUI = uiType;
     }
@@ -134,9 +134,9 @@ bool EnableDevice(void *device, const char *type) {
 
 void RestoreDesktopDevices(Owners owner) {
     const auto &members = GameMembers();
-    if (!HasField(Field<void *>(owner.input, 0), members.gameInput, "JGAPEPKBJJP")) return;
+    if (!HasField(Field<void *>(owner.input, 0), members.gameInput, GameNames().gameInput)) return;
     void *input = Field<void *>(owner.input, members.gameInput);
-    if (!HasType(input, "JGAPEPKBJJP") ||
+    if (!HasType(input, GameNames().gameInput) ||
         !HasField(Field<void *>(input, 0), members.player, "Player")) return;
     void *player = Field<void *>(input, members.player);
     if (!HasType(player, "Player") ||
@@ -353,7 +353,7 @@ bool SetInputMode(InputMode mode) {
     if (mode == liveMode) return true;
     Owners owner = ResolveOwners();
     if (!owner.input) return false;
-    void *entry = FindMethod(Field<void *>(owner.input, 0), "IGKCDAAKAOI", 2);
+    void *entry = FindMethod(Field<void *>(owner.input, 0), GameNames().layoutSwitch, 2);
     if (MethodCode(entry) != GameAddress<void *>(GameSymbol::SwitchInputLayout)) return false;
     int selected = static_cast<int>(mode);
     int layout = LayoutForMode(mode);

@@ -60,8 +60,7 @@ static bool HasExpectedDispatchers(const GameLayout &layout, uintptr_t slide,
 bool IdentifyGame() {
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *bundleID = bundle.bundleIdentifier.lowercaseString;
-    if (!bundleID.length || [bundleID isEqualToString:@"com.mihoyo.yuanshen"] ||
-        [bundleID isEqualToString:@"com.mihoyo.genshinimpact"]) return false;
+    if (!bundleID.length) return false;
     if (![bundle.infoDictionary[@"GPMLayoutManifestSHA256"]
             isEqual:[NSString stringWithUTF8String:LayoutManifestDigest]]) return false;
 
@@ -69,6 +68,12 @@ bool IdentifyGame() {
     NSString *imageID = bundle.infoDictionary[@"GPMExecutableUUID"];
     if (![profileName isKindOfClass:NSString.class] ||
         ![imageID isKindOfClass:NSString.class]) return false;
+    const bool cn = [bundleID isEqualToString:@"com.mihoyo.yuanshen"];
+    const bool global = [bundleID isEqualToString:@"com.mihoyo.genshinimpact"];
+    if (cn || global) {
+        if (![bundle.infoDictionary[@"GPMOriginalBundleTest"] isEqual:@YES] ||
+            ![profileName hasPrefix:cn ? @"mainland-" : @"global-"]) return false;
+    }
     const GameLayout *selected = nullptr;
     for (const auto &layout : gameLayouts) {
         if ([profileName isEqualToString:[NSString stringWithUTF8String:layout.name]]) {

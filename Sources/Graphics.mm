@@ -1,4 +1,5 @@
 #import "Game.hpp"
+#import "ANRProvider.hpp"
 #import "SceneSpatial.hpp"
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
@@ -116,14 +117,6 @@ bool ValidFrameRate(NSInteger target) {
     return target == 0 || target == 60 || target == 120;
 }
 
-int SavedFrameRate() {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if (![defaults objectForKey:@"GPM.FrameTarget"])
-        return [defaults boolForKey:@"GPM.Target120"] ? 120 : 0;
-    NSInteger target = [defaults integerForKey:@"GPM.FrameTarget"];
-    return ValidFrameRate(target) ? static_cast<int>(target) : 0;
-}
-
 int ReadInteger(void *method, int fallback = 0) {
     const auto *value = static_cast<const char *>(Call(method));
     return value ? *reinterpret_cast<const int *>(value + 16) : fallback;
@@ -199,8 +192,8 @@ bool FindGraphics() {
     void *screen = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
     if (!screen) return false;
     const auto cls = GameAddress<const char *(*)(void *)>(GameSymbol::ClassName);
-    if (strcmp(cls(type), "CNIOMGKAIJM")) return false;
-    rebuild = FindMethod(type, "OJIFNBMGEAE", 1);
+    if (strcmp(cls(type), GameNames().graphics)) return false;
+    rebuild = FindMethod(type, GameNames().applyCamera, 1);
     if (!rebuild || MethodCode(rebuild) != GameAddress<void *>(cameraRebuild)) return false;
     screenWidth = FindMethod(screen, "get_width", 0);
     screenHeight = FindMethod(screen, "get_height", 0);
@@ -458,6 +451,7 @@ id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPass
 void EncodeSpatial(id<MTLFXSpatialScaler> scaler, SEL selector, id<MTLCommandBuffer> buffer) {
     if (![scaler.outputTexture.label isEqualToString:sceneSpatialLabel] && sawWorld.load()) {
         nativeSpatialCompletion = CACurrentMediaTime();
+        ObserveNativeSpatial();
         if (!spatialEncoded.exchange(true))
             Log(@"spatial game native input=%lux%lu output=%lux%lu", scaler.colorTexture.width,
                 scaler.colorTexture.height, scaler.outputTexture.width, scaler.outputTexture.height);
@@ -718,8 +712,10 @@ void RefreshGraphics() {
     const bool world = IsWorldCamera(camera);
     sawWorld = world;
 #if defined(GPM_DEVICE_TESTS)
+    if (graphicsReady) CheckBindings();
     RunDeviceChecks(world);
 #endif
+    if (graphicsReady) UpdateGraphicsOptions();
     if (graphicsReady && world) ApplyScale(camera);
     ApplyFPS();
 }
@@ -760,7 +756,7 @@ void SetFrameRate(int target) {
 int FrameRate() { return preferredFPS; }
 bool CanRequest120() { return GameWindow().screen.maximumFramesPerSecond >= 120; }
 void SetSpatial(bool enabled) {
-    if (!spatialProbeDone || !spatialDevice || !graphicsReady) return;
+    if (!SpatialAvailable()) return;
     requestSpatial = enabled;
     [NSUserDefaults.standardUserDefaults setBool:requestSpatial forKey:@"GPM.Spatial"];
     spatialEncoded = false;
@@ -772,7 +768,7 @@ void SetSpatial(bool enabled) {
 }
 bool Spatial() { return requestSpatial; }
 bool SpatialAvailable() {
-    return spatialProbeDone && spatialDevice && graphicsReady;
+    return CanOfferSpatial() && spatialProbeDone && spatialDevice && graphicsReady;
 }
 
 NSString *Diagnostics() {
@@ -788,8 +784,8 @@ NSString *Diagnostics() {
 
 void StartGraphics() {
     selectedScale = SavedScale();
-    preferredFPS = SavedFrameRate();
-    requestSpatial = [NSUserDefaults.standardUserDefaults boolForKey:@"GPM.Spatial"];
+    preferredFPS = 0;
+    requestSpatial = false;
     Method create = class_getClassMethod(CADisplayLink.class, @selector(displayLinkWithTarget:selector:));
     if (create) originalCreateDisplayLink = reinterpret_cast<decltype(originalCreateDisplayLink)>(
         method_setImplementation(create, (IMP)CreateDisplayLink));
@@ -802,6 +798,7 @@ void StartGraphics() {
         class_replaceMethod(CAMetalLayer.class, @selector(nextDrawable), (IMP)NextDrawable, method_getTypeEncoding(method));
     }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    ConfigureANR(device);
 #if defined(GPM_DEVICE_TESTS)
     if ([NSProcessInfo.processInfo.environment[@"GPM_DEVICE_CHECKS"] isEqualToString:@"1"])
         InstallDeviceRenderGraph(device);

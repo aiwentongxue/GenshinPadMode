@@ -17,6 +17,23 @@ T GameAddress(GameSymbol symbol, size_t offset = 0) {
 }
 
 inline const ManagedLayout &GameMembers() { return gameLayout->managed; }
+struct ManagedNames {
+    const char *inputOwner, *uiOwner, *inputMode, *uiLayout, *gameInput, *layoutSwitch;
+    const char *settings, *graphics, *applyCamera;
+};
+
+inline bool Mainland73() { return gameLayout && GameMembers().revision == 73; }
+
+inline const ManagedNames &GameNames() {
+    static constexpr ManagedNames v72{
+        "MHCNPJOGAGH", "BOMCNPDGJOP", "HBPCBEIMOCC", "KIJKMLMBKCB", "JGAPEPKBJJP", "IGKCDAAKAOI",
+        "ABOBEFKCDJB", "CNIOMGKAIJM", "OJIFNBMGEAE"};
+    static constexpr ManagedNames v73{
+        "OGFHCKBNINB", "IPMOMCBHCEE", "EHDECPHLIDJ", "OKOKFOPLPLP", "IAIBEHLKPBO", "JFDGFANEIDO",
+        "JFPGPCKCLNB", "ODLENDHPHLL", "ENKIJKGJAAC"};
+    return Mainland73() ? v73 : v72;
+}
+
 inline void *&GameHookSlot(GameHook hook) {
     return GameAddress<void **>(GameSymbol::InputSlots)[static_cast<size_t>(hook)];
 }
@@ -103,6 +120,10 @@ bool CanRequest120();
 void SetSpatial(bool enabled);
 bool Spatial();
 bool SpatialAvailable();
+bool CanOfferSpatial();
+void ObserveNativeSpatial();
+void UpdateGraphicsOptions();
+void ObserveGraphicsRow(void *dropdown);
 NSString *Diagnostics();
 void StartSettings();
 void InitializeUIDVisibility();

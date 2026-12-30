@@ -119,23 +119,6 @@ NSString *SettingsTitle(UIView *view) {
     [root presentViewController:panel animated:YES completion:nil];
 }
 
-- (void)chooseFrameRate {
-    UIViewController *root = PadMode::GameWindow().rootViewController;
-    if (!root || root.presentedViewController) return;
-    UIAlertController *panel = [UIAlertController alertControllerWithTitle:@"帧率"
-        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    for (int target : {0, 60, 120}) {
-        if (target == 120 && !PadMode::CanRequest120()) continue;
-        NSString *title = target ? [NSString stringWithFormat:@"%d 帧", target] : @"游戏默认";
-        if (target == PadMode::FrameRate()) title = [title stringByAppendingString:@" ✓"];
-        [panel addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-            handler:^(__unused UIAlertAction *action) { PadMode::SetFrameRate(target); }]];
-    }
-    [panel addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self configureSource:panel];
-    [root presentViewController:panel animated:YES completion:nil];
-}
-
 - (void)open {
     UIViewController *root = PadMode::GameWindow().rootViewController;
     if (!root || root.presentedViewController) return;
@@ -148,11 +131,6 @@ NSString *SettingsTitle(UIView *view) {
         }];
     scale.enabled = PadMode::GraphicsReady();
     [panel addAction:scale];
-    [panel addAction:[UIAlertAction actionWithTitle:@"帧率…" style:UIAlertActionStyleDefault
-        handler:^(__unused UIAlertAction *action) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 350 * NSEC_PER_MSEC),
-                dispatch_get_main_queue(), ^{ [self chooseFrameRate]; });
-        }]];
     if (PadMode::SpatialAvailable()) {
         NSString *title = PadMode::Spatial() ? @"关闭 MetalFX Spatial" : @"开启 MetalFX Spatial";
         [panel addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault

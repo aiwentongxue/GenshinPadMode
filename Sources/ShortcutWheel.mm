@@ -92,7 +92,7 @@ void UpdateShortcutWheel(void *context, WheelPosition delta, void *method) {
     void *type = Type(context);
     if (type != checkedContext) {
         checkedContext = type;
-        contextValid = HasField(type, members.wheelMode, "HBPCBEIMOCC") &&
+        contextValid = HasField(type, members.wheelMode, GameNames().inputMode) &&
             HasField(type, members.wheelDialog, "MonoInLevelVirtualDialDialog") &&
             HasField(type, members.wheelPosition, "Vector2");
         Log(@"shortcut wheel fields verified=%d", contextValid);

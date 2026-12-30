@@ -57,7 +57,7 @@ void *KeyboardSelectionMethod(void *context) {
 }
 
 void *DeviceDropdown(void *context) {
-    if (!HasType(context, "ABOBEFKCDJB")) return nullptr;
+    if (!HasType(context, GameNames().settings)) return nullptr;
     void *row = Reference(context, GameMembers().deviceRow, "MonoDropdownSetting");
     void *dropdown = Get(row, "get_dropdown");
     return HasType(dropdown, "MonoDropdownExtention") ? dropdown : nullptr;
@@ -219,6 +219,7 @@ void Select(void *context, int index, void *method) {
 
 void Show(void *dropdown, bool force, void *method) {
     if (void *context = FindDeviceContext(dropdown)) RebuildMenu(context, dropdown);
+    ObserveGraphicsRow(dropdown);
     GPMOriginalDropdownShow(dropdown, force, method);
 }
 

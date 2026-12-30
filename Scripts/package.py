@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and build separately identified iOS test copies of Genshin."""
+"""Inspect iOS Genshin clients and prepare signed, local test builds."""
 
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from layouts import FRAMEWORK_PROFILE_KEY, HOOK_SIZE, RELOCATION_KEY, Layouts, match_layout
+from layouts import FRAMEWORK_PROFILE_KEY, HOOK_SIZE, RELOCATION_KEY, Image, Layouts, match_layout
 
 
 GAME_BUNDLE = "com.miHoYo.Yuanshen"
@@ -30,14 +30,14 @@ def run(*words, **kwargs):
     return subprocess.run([str(word) for word in words], check=True, **kwargs)
 
 
-def read_profile(path):
+def read_profile(path, *, keep_bundle_id=False):
     decoded = run("/usr/bin/security", "cms", "-D", "-i", path, capture_output=True)
     profile = plistlib.loads(decoded.stdout)
     if profile["ExpirationDate"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
         raise ValueError("The provisioning profile has expired.")
     entitlements = profile["Entitlements"]
     prefix, separator, bundle = entitlements["application-identifier"].partition(".")
-    if not separator or "*" in bundle or bundle.lower() in REGIONS:
+    if not separator or "*" in bundle or (bundle.lower() in REGIONS and not keep_bundle_id):
         raise ValueError("Use a profile with an explicit App ID separate from either App Store client.")
     if not re.fullmatch(r"[A-Za-z0-9.-]+", bundle):
         raise ValueError("Invalid provisioning bundle identifier.")
@@ -68,6 +68,35 @@ def security_command(*words):
         raise RuntimeError(f"Temporary signing keychain operation failed ({words[0]}).")
 
 
+def import_identity(p12, password, keychain):
+    def load(path, passphrase):
+        security_command("import", path, "-f", "pkcs12", "-k", keychain,
+                         "-P", passphrase, "-T", "/usr/bin/codesign")
+    try:
+        load(p12, password)
+        return
+    except RuntimeError:
+        # Apple's Keychain importer cannot read every producer's PKCS#12 encoding.
+        # Re-serialize the same key/certificate within the private staging folder.
+        try:
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.serialization import PrivateFormat, pkcs12
+        except ImportError as error:
+            raise RuntimeError("If Keychain cannot import this PKCS#12, install Python cryptography >= 39.") from error
+        key, certificate, chain = pkcs12.load_key_and_certificates(p12.read_bytes(), password.encode())
+        if key is None or certificate is None:
+            raise ValueError("The selected identity is missing its corresponding key or certificate.")
+        temporary_password = secrets.token_hex(32)
+        protection = (PrivateFormat.PKCS12.encryption_builder().kdf_rounds(100000)
+                      .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC)
+                      .hmac_hash(hashes.SHA1()).build(temporary_password.encode()))
+        packed = pkcs12.serialize_key_and_certificates(b"Local signing", key, certificate, chain, protection)
+        with tempfile.NamedTemporaryFile(suffix=".p12", dir=keychain.parent) as temporary:
+            temporary.write(packed)
+            temporary.flush()
+            load(temporary.name, temporary_password)
+
+
 @contextmanager
 def signing_identity(folder, profile, work):
     p12 = folder / "证书文件.p12"
@@ -79,8 +108,7 @@ def signing_identity(folder, profile, work):
         try:
             security_command("create-keychain", "-p", keychain_password, keychain)
             security_command("unlock-keychain", "-p", keychain_password, keychain)
-            security_command("import", p12, "-f", "pkcs12", "-k", keychain,
-                             "-P", password, "-T", "/usr/bin/codesign")
+            import_identity(p12, password, keychain)
             security_command("set-key-partition-list", "-S", "apple-tool:,apple:", "-s",
                              "-k", keychain_password, keychain)
             identities = run("/usr/bin/security", "find-identity", "-v", "-p", "codesigning",
@@ -191,11 +219,17 @@ def extract_resources(archive, destination, prefix, executable):
             target.chmod(0o755)
 
 
+def verify_region(layout, region):
+    if region not in REGIONS.values() or layout.name.partition("-")[0] != region:
+        raise ValueError("The binary and app regions do not match.")
+
+
 def inspect_ipa(args):
     with tempfile.TemporaryDirectory(prefix="gpm-inspect-") as directory, zipfile.ZipFile(args.ipa) as archive:
         info, prefix, region = inspect_bundle(archive)
         executable = copy_main_executable(archive, prefix, info["CFBundleExecutable"], Path(directory))
         image, layout = match_layout(executable, Layouts.load())
+        verify_region(layout, region)
     print(json.dumps({
         "region": region,
         "version": info.get("CFBundleShortVersionString"),
@@ -239,11 +273,14 @@ def export_ipa(app, target):
         candidate.replace(target)
 
 
-def localize_test_name(app, info, region):
+def localize_test_name(app, info, region, name=None):
     mainland = region == "mainland"
     simplified = "原神国服测试" if mainland else "原神国际服测试"
     traditional = "原神國服測試" if mainland else "原神國際服測試"
     english = "Genshin CN Test" if mainland else "Genshin Global Test"
+    if name:
+        simplified = traditional = english = name
+        info["CFBundleName"] = name
     info["CFBundleDisplayName"] = simplified
     for strings in sorted(app.glob("*.lproj/InfoPlist.strings")):
         locale = strings.parent.name.removesuffix(".lproj")
@@ -251,11 +288,37 @@ def localize_test_name(app, info, region):
         decoded = run("/usr/bin/plutil", "-convert", "xml1", "-o", "-", strings, capture_output=True)
         localized = plistlib.loads(decoded.stdout)
         localized["CFBundleDisplayName"] = name
+        if info.get("GPMTestBrand"):
+            localized["CFBundleName"] = name
         strings.write_bytes(plistlib.dumps(localized, fmt=plistlib.FMT_BINARY))
 
 
+def install_icon(app, info, source):
+    """Use the supplied square artwork for all home screen icon variants."""
+    if not source.is_file():
+        raise ValueError("Missing app icon.")
+    result = run("/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", "-g", "hasAlpha",
+                 source, text=True, capture_output=True)
+    sizes = [int(i) for i in re.findall(r"pixel(?:Width|Height): (\d+)", result.stdout)]
+    if len(sizes) != 2 or sizes[0] != sizes[1] or sizes[0] < 180 or "hasAlpha: yes" in result.stdout:
+        raise ValueError("Use an opaque square icon of at least 180 pixels.")
+    for name, pixels in (("AirIcon60@2x", 120), ("AirIcon60@3x", 180),
+                         ("AirIcon76@2x~ipad", 152), ("AirIcon83.5@2x~ipad", 167),
+                         ("AirIcon40@2x", 80), ("AirIcon40@3x", 120),
+                         ("AirIcon29@2x", 58), ("AirIcon29@3x", 87)):
+        run("/usr/bin/sips", "-s", "format", "png", "-z", pixels, pixels, source,
+            "--out", app / (name + ".png"), capture_output=True)
+    # Keep the game's asset catalog and all non-icon artwork intact.
+    for key in ("CFBundleIconFile", "CFBundleIconFiles", "CFBundleIconName", "UIPrerenderedIcon"):
+        info.pop(key, None)
+    for suffix, names in (("", ["AirIcon29", "AirIcon40", "AirIcon60"]),
+                          ("~ipad", ["AirIcon29", "AirIcon40", "AirIcon76", "AirIcon83.5"])):
+        info["CFBundleIcons" + suffix] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": names}}
+
+
 def prepare(args):
-    profile, bundle, entitlements = read_profile(args.credentials / "描述文件.mobileprovision")
+    profile, bundle, entitlements = read_profile(args.credentials / "描述文件.mobileprovision",
+                                                keep_bundle_id=args.keep_bundle_id)
     layouts = Layouts.load()
     framework = args.framework.resolve() if args.framework else None
     framework_info = None
@@ -280,13 +343,29 @@ def prepare(args):
             app = payload / (executable_name + ".app")
             app.mkdir(parents=True)
             executable = copy_main_executable(archive, prefix, executable_name, app)
-            image, layout = match_layout(executable, layouts)
-            print(f"Matched {region} client to {layout.name}. Extracting the game resources.", flush=True)
+            if framework:
+                image, layout = match_layout(executable, layouts)
+                verify_region(layout, region)
+                print(f"Matched {region} client to {layout.name}.", flush=True)
+            else:
+                # The unmodified reference executable never receives hooks.
+                Image.read(executable)
+            print("Extracting the game resources.", flush=True)
             extract_resources(archive, app, prefix, executable_name)
-        info["CFBundleIdentifier"] = bundle
-        localize_test_name(app, info, region)
-        # Keep the original clients' URL schemes assigned to their App Store bundles.
-        info.pop("CFBundleURLTypes", None)
+        if args.keep_bundle_id:
+            if bundle.lower() in REGIONS and bundle != info["CFBundleIdentifier"]:
+                raise ValueError("The selected profile belongs to a different client.")
+            if bundle != info["CFBundleIdentifier"]:
+                print("The explicit profile ID differs from the original bundle ID. "
+                      "iOS may reject this install. No profile permissions are added.", flush=True)
+            info["GPMOriginalBundleTest"] = True
+        else:
+            info["CFBundleIdentifier"] = bundle
+            info.pop("CFBundleURLTypes", None)
+        if args.paimonia_icon:
+            install_icon(app, info, args.paimonia_icon)
+            info["GPMTestBrand"] = "Paimonia"
+        localize_test_name(app, info, region, "Paimonia" if args.paimonia_icon else None)
         info.pop("GPMRuntimeLayout", None)
         info.pop("GPMExecutableUUID", None)
         info.pop(RELOCATION_KEY, None)
@@ -346,6 +425,10 @@ def main():
     package.add_argument("--ipa", type=Path, required=True)
     package.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     package.add_argument("--framework", type=Path)
+    package.add_argument("--keep-bundle-id", action="store_true",
+                         help="Keep the IPA identifier for a local, single-client test.")
+    package.add_argument("--paimonia-icon", type=Path,
+                         help="Set the test display name to Paimonia and use this square PNG.")
     package.add_argument("--archive", type=Path)
     package.set_defaults(handler=prepare)
     device = subs.add_parser("device")

@@ -93,3 +93,26 @@ with tempfile.TemporaryDirectory(prefix="gpm-layout-test-") as stage:
         assert path.read_bytes()[0x1010:0x1000 + FINGERPRINT_BYTES] == UPDATE[16:]
 
 print("iOS layout recognition, relocation, unknown layouts, callback storage and patching passed.")
+
+# Both iPad profiles must continue to match the byte sets from build 38.
+from package import verify_region
+profiles = Layouts.load()
+cn72, global72, cn73 = profiles.entries
+assert cn72.digest == '9a4e92947d649806ac1b07b7ed92801b074473c150fc6aa1d53f06f453170b19'
+assert global72.digest == '2f46f2c8cf5fe6523897e148d14185583edbe7eecea6f667c666dd14bcf02473'
+assert cn73.name == 'mainland-arm64-73-1277'
+assert cn73.managed['revision'] == 73 and cn73.managed['uidCanvas'] == 0x22e0
+assert cn73.code['PostProcessScaleRead'] - cn73.code['PostProcess'] == 0x140
+assert cn73.code['CameraScaleRead'] - cn73.code['CameraTargets'] == 0x30
+for p, region in [(cn72,'mainland'), (global72, 'global'), (cn73,'mainland')]:
+    verify_region(p, region)
+    for other in { 'global','mainland','invalid' } - {region}:
+        try:
+            verify_region(p, other)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Cross-region build accepted')
+    assert all(p.code[k] and not p.code[k] % 4 for k in profiles.hooks)
+    assert len({p.code[k] for k in profiles.hooks}) == len(profiles.hooks)
+print("Preserved 7.2 identities, CN 1277 & cross-region guard passed.")
