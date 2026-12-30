@@ -313,50 +313,52 @@ static bool RefreshLoadedProfiles(const Bindings &bindings, Preset preset) {
     return true;
 }
 
-// Streaming ratios select assets while the engine's LOD bias controls
-// which mesh is actually drawn for already loaded trees and props.
-struct MeshSetting {
-    float original=0,applied=0;
-    void Sync(Preset preset) {
-        if (!applied && preset==Preset::native) return;
-        static void *type=FindClass("UnityEngine.CoreModule.dll","UnityEngine","QualitySettings");
-        static auto get=TypedMethod(type,"get_lodBias","Single",{});
-        static auto set=TypedMethod(type,"set_lodBias","Void",{"Single"});
-        static bool reported;
-        if (diagnosticsEnabled && !reported) {
-            Log(@"mesh_lod methods type=%d getter=%d setter=%d",type!=nullptr,get!=nullptr,set!=nullptr);
+// Streaming profiles control the asset budget. Control the live world
+// camera separately. Never dereference a saved camera after a scene change.
+static std::map<AssetIdentity,CameraRange> ranges;
+static void SyncCamera(Preset preset) {
+    if (preset==Preset::native && ranges.empty()) return;
+    auto camera=MainCamera();
+    if (!IsWorldCamera(camera)) return;
+    const auto &bindings=SceneBindings();
+    if (!bindings.instanceID) return;
+    const auto identity=std::make_pair(int32_t(NativeDomainMap::UInt(Call(bindings.instanceID,camera))),
+                                       reinterpret_cast<uintptr_t>(camera));
+    if (!identity.first || (preset==Preset::native && !ranges.count(identity))) return;
+    static auto type=FindClass("UnityEngine.CoreModule.dll","UnityEngine","Camera");
+    static auto get=TypedMethod(type,"get_viewDistanceRatio","Single",{});
+    static auto set=TypedMethod(type,"set_viewDistanceRatio","Void",{"Single"});
+    auto read=[&]() {
+        void *box=Call(get,camera);
+        return HasType(box,"Single") ? UI::Read<float>(box,16) : 0.f;
+    };
+    if (!get || !set) {
+        if (diagnosticsEnabled) {
+            static bool reported=false;
+            if (!reported) Log(@"scene_camera range unavailable get=%d set=%d",get!=nullptr,set!=nullptr);
             reported=true;
         }
-        if (!get || !set) return;
-        auto read=[&]() {
-            void *box=Call(get);
-            return HasType(box,"Single") ? UI::Read<float>(box,16) : 0.f;
-        };
-        auto current=read();
-        if (diagnosticsEnabled) {
-            static float reportedValue=-1;
-            if (reportedValue!=current) Log(@"mesh_lod value=%.3f",current);
-            reportedValue=current;
-        }
-        if (!(current>0 && std::isfinite(current))) return;
-        if (!applied || fabsf(current-applied)>.0001f) {
-            original=current;
-            applied=0;
-        }
-        float wanted=MeshBias(original,preset);
-        if (fabsf(current-wanted)>.0001f) {
-            void *args[]={&wanted};
-            if (!VoidCall(set,nullptr,args)) return;
-            float observed=read();
-            if (diagnosticsEnabled)
-                Log(@"mesh_lod preset=%d native=%.3f requested=%.3f observed=%.3f",int(preset),original,wanted,observed);
-            if (!(observed>0 && std::isfinite(observed))) return;
-            applied=observed;
-        }
-        if (preset==Preset::native) applied=0;
+        return;
     }
-};
-static MeshSetting mesh;
+    float current=read();
+    if (!(current>0 && std::isfinite(current))) return;
+    CameraRange &state=ranges[identity];
+    float next=state.target(current,preset);
+    if (!CameraRange::equal(current,next)) {
+        void *args[]={&next};
+        if (!VoidCall(set,camera,args)) return;
+        auto observed=read();
+        state.readBack(observed);
+        if (diagnosticsEnabled)
+            Log(@"scene_camera preset=%d native=%.3f previous=%.3f requested=%.3f observed=%.3f",
+                int(preset),state.original,current,next,observed);
+    }
+    if (!state.applied) ranges.erase(identity);
+}
+static void NoteProfileScan(const Bindings &bindings) {
+    discovery.DidScan(CurrentSceneAssets(bindings),CACurrentMediaTime(),
+                      bindings.findInstance && originalStreamingProfileInit.load() && originalRegionalProfilePath.load());
+}
 static Preset active;
 static double verifyAfter;
 static NSString *const trialKey=@"GPM.Detail.Unconfirmed";
@@ -368,7 +370,7 @@ static void Restore() {
     if (!modifiedProfiles.empty()) SyncProfiles(Preset::native);
     SyncRegionalProfiles(Preset::native);
     NativeGrassDrawDistance::Sync(Preset::native,0);
-    mesh.Sync(Preset::native);
+    SyncCamera(Preset::native);
 }
 static bool Apply(int index) {
     auto wanted=static_cast<Preset>(index);
@@ -387,10 +389,10 @@ static bool Apply(int index) {
     }
     active=wanted;
     verifyAfter=CACurrentMediaTime()+12;
-    discovery={};
     SyncRegionalProfiles(active);
+    NoteProfileScan(SceneBindings());
     NativeGrassDrawDistance::Sync(active,NSProcessInfo.processInfo.physicalMemory);
-    mesh.Sync(active);
+    SyncCamera(active);
     return true;
 }
 
@@ -416,7 +418,7 @@ static void Tick() {
         NativeFontaineStreaming::Install();
     }
     if (active==Preset::native) {
-        if (mesh.applied || !modifiedProfiles.empty() || !changedRegions.empty() || NativeGrassDrawDistance::NeedsRestore()) Restore();
+        if (!ranges.empty() || !modifiedProfiles.empty() || !changedRegions.empty() || NativeGrassDrawDistance::NeedsRestore()) Restore();
         return;
     }
     if (Pressure(os_proc_available_memory())) { PressureWarning(); return; }
@@ -424,15 +426,15 @@ static void Tick() {
     if (!bindings || !IsWorldCamera(MainCamera())) return;
     const auto scene=CurrentSceneAssets(bindings);
     const auto now=CACurrentMediaTime();
-    if (discovery.NeedsScan(scene,now) || !RefreshLoadedProfiles(bindings,active)) {
+    if (discovery.NeedsScan(scene,now) || (bindings.findInstance && !RefreshLoadedProfiles(bindings,active))) {
         if (!SyncProfiles(active)) return;
         SyncRegionalProfiles(active);
-        discovery.DidScan(scene,now,originalStreamingProfileInit.load() && originalRegionalProfilePath.load());
+        NoteProfileScan(bindings);
         if (diagnosticsEnabled) Log(@"scene_detail active=%d profiles=%zu scan_ms=%.2f",int(active),
                                     modifiedProfiles.size(),(CACurrentMediaTime()-now)*1000);
     }
     NativeGrassDrawDistance::Sync(active,NSProcessInfo.processInfo.physicalMemory);
-    mesh.Sync(active);
+    SyncCamera(active);
     if (verifyAfter && now>=verifyAfter && !modifiedProfiles.empty()) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:trialKey];
         verifyAfter=0;

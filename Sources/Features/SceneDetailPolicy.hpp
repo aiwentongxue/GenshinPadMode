@@ -60,14 +60,14 @@ struct AssetDiscovery {
     double nextAudit = 0;
 
     bool NeedsScan(SceneAssets scene, double now) const {
-        return !scene.IsKnown() || !(lastScene == scene) || now >= nextAudit;
+        return !(lastScene == scene) || now >= nextAudit;
     }
 
     void DidScan(SceneAssets scene, double now, bool observesLoads) {
         lastScene = scene;
         // The verified load paths, scene changes and cached-object checks drive
         // updates. Clients without both load notifications still discover by polling.
-        nextAudit = observesLoads ? std::numeric_limits<double>::infinity() : now + 4.0;
+        nextAudit = observesLoads && scene.IsKnown() ? std::numeric_limits<double>::infinity() : now + 4.0;
     }
 };
 
@@ -127,10 +127,25 @@ inline float GrassLodDetail(Preset preset, uint64_t memory) {
     return std::min(VegetationScale(preset),memory>=9*GiB ? 1.8f : 1.25f);
 }
 
-inline float MeshBias(float base,Preset preset) {
-    if (preset==Preset::native || !std::isfinite(base) || base<=0 || base>=4) return base;
-    return std::min(4.f,base*std::array<float,4>{1,1.35f,1.8f,2.4f}[static_cast<size_t>(preset)]);
-}
+// The mobile client has a per-camera range rather than a global mesh LOD bias.
+// Respect a disabled range and never shrink a special camera's native range.
+struct CameraRange {
+    float original=0, applied=0;
+    static bool equal(float a,float b) { return std::abs(a-b)<.0001f; }
+    float target(float current,Preset preset) {
+        if (!std::isfinite(current) || current<=0) return current;
+        if (!applied || !equal(current,applied)) {
+            original=current;
+            applied=0;
+        }
+        if (preset==Preset::native || original>=2) return original;
+        return std::min(2.f,original*VegetationScale(preset));
+    }
+    void readBack(float observed) {
+        if (std::isfinite(observed) && observed>0)
+            applied=equal(observed,original) ? 0 : observed;
+    }
+};
 
 using GrassLodDistances = std::array<float, 5>;
 using GrassLodFlags = std::array<uint8_t, 5>;

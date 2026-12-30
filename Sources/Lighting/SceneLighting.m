@@ -10,8 +10,9 @@
 #import <QuartzCore/QuartzCore.h>
 #import <simd/simd.h>
 #import <stdatomic.h>
-
-
+#if defined(GPM_DEVICE_TESTS)
+#include "../../Tests/LightingSample.inc"
+#endif
 
 typedef struct {
     simd_float4x4 projection, inverseProjection, view, inverseView;
@@ -979,6 +980,11 @@ void MFXSceneLightingFinish(GPMWorldFrameContext *frame, id<MTLRenderCommandEnco
     }
     [compute endEncoding];
 
+#if defined(GPM_DEVICE_TESTS)
+    unsigned measure=atomic_exchange(&measurementStage,0);
+    NSUInteger rowBytes=measure ? (geometry.scene.width*4+255)&~(NSUInteger)255 : 0;
+    id<MTLBuffer> before=measure ? ReadStoredLighting(buffer,geometry.scene,rowBytes) : nil;
+#endif
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = geometry.scene;
     pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -1003,6 +1009,9 @@ void MFXSceneLightingFinish(GPMWorldFrameContext *frame, id<MTLRenderCommandEnco
         MFXDrawLampVolumes(render, targets.lampVolumes, targets.lampField);
     }
     [render endEncoding];
+#if defined(GPM_DEVICE_TESTS)
+    if (measure) CompareLighting(buffer,geometry.scene,before,rowBytes,measure,effects);
+#endif
     if (effects & sceneAnalysis) {
         @synchronized (targetPool) {
             targets.historyQueue = buffer.commandQueue;

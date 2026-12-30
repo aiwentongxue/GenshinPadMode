@@ -1,4 +1,5 @@
 #import "WorldSamples.hpp"
+#import "LightingSample.h"
 #import "../Sources/Game.hpp"
 #include <atomic>
 #import <objc/runtime.h>
@@ -8,6 +9,7 @@ namespace {
 std::atomic<unsigned> pendingSample;
 }
 void RequestWorldSample(unsigned stage) {
+    GPMMeasureLighting(stage);
     if (pendingSample.exchange(stage) && !stage) Log(@"qa world sample missed");
 }
 
