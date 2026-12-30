@@ -1,4 +1,5 @@
 #import "Options.hpp"
+#import "ControllerGlyphs.hpp"
 #import "Game.hpp"
 #import "InputState.hpp"
 #import <GameController/GameController.h>
@@ -733,6 +734,7 @@ void AttachMouse(GCMouse *mouse) {
 }
 
 void RefreshDevices() {
+    ObserveController(nil);
     const bool keyboard = GCKeyboard.coalescedKeyboard != nil;
     const bool mouse = GCMouse.mice.count > 0;
     bool controller = false;
@@ -973,6 +975,7 @@ void RefreshInput() {
     if (now >= nextRefresh) {
         nextRefresh = now + 0.35;
         RefreshDevices();
+        RefreshControllerGlyphs(owner.input);
         if (!getWidth) {
             void *screen = FindClass("UnityEngine.CoreModule.dll", "UnityEngine", "Screen");
             getWidth = FindMethod(screen, "get_width", 0);
@@ -1034,7 +1037,11 @@ void RefreshInput() {
     if (!enteredWorld || textInput) return;
     SynchronizeDelivery();
     unsigned buttons = 0;
-    for (GCController *controller in GCController.controllers) buttons |= ControllerActivity(controller);
+    for (GCController *controller in GCController.controllers) {
+        unsigned activity=ControllerActivity(controller);
+        if (activity & ~controllerButtons) ObserveController(controller);
+        buttons |= activity;
+    }
     if ((buttons & ~controllerButtons) != 0) SetInputMode(InputMode::Controller);
     controllerButtons = buttons;
     UpdatePointerRequest();

@@ -101,6 +101,8 @@ cn72, global72, cn73 = profiles.entries
 assert cn72.digest == '9a4e92947d649806ac1b07b7ed92801b074473c150fc6aa1d53f06f453170b19'
 assert global72.digest == '2f46f2c8cf5fe6523897e148d14185583edbe7eecea6f667c666dd14bcf02473'
 assert cn73.name == 'mainland-arm64-73-1277'
+assert 'ControllerSprite' in cn73.extras['hooks']
+assert all('ControllerSprite' not in x.addresses() for x in (cn72, global72))
 assert cn73.managed['revision'] == 73 and cn73.managed['uidCanvas'] == 0x22e0
 assert cn73.code['PostProcessScaleRead'] - cn73.code['PostProcess'] == 0x140
 assert cn73.code['CameraScaleRead'] - cn73.code['CameraTargets'] == 0x30

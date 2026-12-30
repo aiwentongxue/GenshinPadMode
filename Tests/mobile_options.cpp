@@ -6,12 +6,41 @@
 #include "../Sources/ANR/SolverGrid.hpp"
 #include "../Sources/Features/WorldOptions.hpp"
 #include "../Sources/Features/SceneDetailPolicy.hpp"
+#include "../Sources/Features/ControllerSprites.hpp"
 #include <cassert>
 #include <string_view>
 
 using namespace PadMode;
 int main() {
     static_assert(OptionCount==16);
+    {
+        using namespace DesktopControllerUI;
+        using namespace DesktopControllerSprites;
+        static_assert(Resolve(Model::DualSense,Transport::USB)==Skin::PSWhite);
+        static_assert(Resolve(Model::DualSense,Transport::Bluetooth)==Skin::PSColored);
+        static_assert(Resolve(Model::DualSense,Transport::Unknown)==Skin::PSWhite);
+        static_assert(Resolve(Model::DualSense,Transport::USB,Preference::Colored)==Skin::PSColored);
+        static_assert(Resolve(Model::DualSense,Transport::Bluetooth,Preference::White)==Skin::PSWhite);
+        static_assert(Resolve(Model::Xbox,Transport::USB,Preference::Colored)==Skin::Xbox);
+        static_assert(Resolve(Model::DualShock,Transport::USB,Preference::White)==Skin::PSColored);
+        static_assert(Resolve(Model::Unknown,Transport::Unknown)==Skin::Native);
+        assert(!Replacement("UI_KeyXbox_0",Skin::Native));
+        assert(!Replacement("UI_KeyXbox_11",Skin::PSWhite));
+        assert(!Replacement("UI_KeyXbox_0_Text",Skin::PSWhite));
+        assert(!Replacement(nullptr,Skin::PSWhite));
+        assert(std::string_view(Replacement("UI_KeyXbox_0",Skin::PSWhite))=="UI_KeyPs5_1");
+        assert(std::string_view(Replacement("UI_KeyXbox_1",Skin::PSWhite))=="UI_KeyPs5_2");
+        assert(std::string_view(Replacement("UI_KeyXbox_2",Skin::PSWhite))=="UI_KeyPs5_0");
+        assert(std::string_view(Replacement("UI_KeyXbox_3",Skin::PSWhite))=="UI_KeyPs5_3");
+        for (const auto &glyph:glyphs) for (auto skin:{Skin::Xbox,Skin::PSColored,Skin::PSWhite}) {
+            auto target=ForSkin(glyph,skin);
+            assert(!Replacement(target,skin));
+            for (auto key:{glyph.xbox,glyph.colored,glyph.white}) {
+                auto result=Replacement(key,skin);
+                assert(std::string_view(result ? result : key)==target);
+            }
+        }
+    }
     {
         FogControl fog;
         using Change=FogControl::Change;

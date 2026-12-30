@@ -20,6 +20,7 @@
     "PadFPS": ["0x101ff73b0", "0xa9be4ff4", "0xa9017bfd", "0x910043fd", "0xaa0003f3"],
     "WorldLens": ["0x11034f02c", "0xd100c3ff", "0x6d0123e9", "0xa9027bfd", "0x910083fd"],
     "StreamingInit": ["0x106a31afc", "0xd101c3ff", "0xa90267fa", "0xa9035ff8", "0xa90457f6"],
+    "ControllerSprite": ["0x103ce016c", "0xd10103ff", "0xa90157f6", "0xa9024ff4", "0xa9037bfd"],
     "RegionalAsset": ["0x10123be8c", "0xd10143ff", "0xa90257f6", "0xa9034ff4", "0xa9047bfd"]
   },
   "code": {
@@ -63,5 +64,5 @@
     "ActorContext": "0x1162b3bf0",
     "VegetationManager": "0x1168d25f0"
   },
-  "digest": "626ff048df20f4764b3c01ee96fc060f0fe6d752ce770d637d01c572c1db3c9f"
+  "digest": "84de07f74184a4751a0ccd29cf3acaa2a2b35c4828e78c76a98fbce730f063d9"
 }

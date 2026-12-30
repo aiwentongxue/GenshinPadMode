@@ -1,4 +1,5 @@
 #import "Game.hpp"
+#import "ControllerGlyphs.hpp"
 #import "Options.hpp"
 #import "FrameGeneration.hpp"
 #include <algorithm>
@@ -7,13 +8,14 @@
 using namespace PadMode;
 
 namespace {
-enum : NSInteger { Render=-1,UID=-2,SpatialRow=-3,ResetRow=-4,Actions=-5 };
+enum : NSInteger { Render=-1,UID=-2,SpatialRow=-3,ResetRow=-4,Actions=-5,ControllerStyle=-6 };
 NSArray<NSString *> *Labels() {
     return @[@"场景细节增强",@"全局光照",@"体积雾（实验性）",@"反射",@"次表面散射",@"各向异性采样",
         @"广角视野",@"镜头距离",@"关闭雾气效果",@"关闭角色虚化",@"远程合成",@"远程派遣",
         @"派蒙跟随",@"跳过队伍加载进度条",@"允许在秘境内跳转地图",@"跳过传送动画和后摇"];
 }
 NSString *TextFor(NSInteger key,int value) {
+    if (key==ControllerStyle) return @[@"自动",@"白色",@"黑底彩色"][value];
     if (!value) return @"游戏默认";
     if (key==Render) return [NSString stringWithFormat:@"%.1f",value/100.];
     if (key==int(Option::SceneDetail)) return @[@"游戏默认",@"中",@"高",@"极高"][value];
@@ -24,6 +26,7 @@ NSString *TextFor(NSInteger key,int value) {
     return @"已开启";
 }
 NSArray<NSNumber *> *Choices(NSInteger key) {
+    if (key==ControllerStyle) return @[@0,@1,@2];
     if (key==Render) {
         auto result=[NSMutableArray array];
         for (int scale:RenderScalePercentages) [result addObject:@(scale)];
@@ -99,6 +102,7 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
         [footers addObject:footer ?: @""];
     };
     section(@"快捷操作",@[@(Actions)],nil);
+    if (HasDualSense()) section(@"手柄",@[@(ControllerStyle)],@"自动模式在无法判断连接方式时使用白色键标。");
     NSMutableArray *base=[NSMutableArray arrayWithObjects:@(Render),@(UID),nil];
     if (SpatialAvailable()) [base addObject:@(SpatialRow)];
     section(@"画面",base,[NSString stringWithFormat:@"%@\n%@",Diagnostics(),FrameMenuStatus() ?: @""]);
@@ -197,6 +201,7 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
     if (key==Render) SetRenderScale(value);
     else if (key==UID) SetUIDHidden(value);
     else if (key==SpatialRow) SetSpatial(value);
+    else if (key==ControllerStyle) ok=SetDualSenseStyle(value);
     else ok=SetOption(static_cast<Option>(key),value);
     [self reload];
     if (!ok) {
@@ -221,10 +226,10 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
         return cell;
     }
     cell.textLabel.text = key==Render ? @"渲染精度" : key==UID ? @"隐藏 UID" :
-        key==SpatialRow ? @"MetalFX Spatial" : Labels()[key];
+        key==SpatialRow ? @"MetalFX Spatial" : key==ControllerStyle ? @"DualSense 键标" : Labels()[key];
     cell.textLabel.adjustsFontSizeToFitWidth=YES;
     cell.textLabel.minimumScaleFactor=.75;
-    int value=key==Render ? RenderScale() : key==UID ? UIDHidden() : key==SpatialRow ? Spatial() :
+    int value=key==Render ? RenderScale() : key==UID ? UIDHidden() : key==SpatialRow ? Spatial() : key==ControllerStyle ? DualSenseStyle() :
         Value(static_cast<Option>(key));
     if (Choices(key) || key==int(Option::WideAngle) || key==int(Option::Distance)) {
         cell.detailTextLabel.text=TextFor(key,value);
@@ -262,7 +267,7 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
     NSArray *choices=Choices(key);
     if (!choices) return;
     auto sheet=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    int current= key==Render ? RenderScale() : Value(static_cast<Option>(key));
+    int current=key==Render ? RenderScale() : key==ControllerStyle ? DualSenseStyle() : Value(static_cast<Option>(key));
     for (NSNumber *n in choices) {
         int value=n.intValue;
         NSString *label=TextFor(key,value);
