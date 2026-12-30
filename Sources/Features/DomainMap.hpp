@@ -135,7 +135,10 @@ static bool InDomain(const Profile &profile, uintptr_t table) {
 
 static bool Preview(const Profile &profile, uint32_t difficulty) {
     const auto table = ModuleTable(profile);
-    if (!table || !InDomain(profile, table)) return false;
+    if (!table || !InDomain(profile, table)) {
+        if (diagnosticsEnabled) Log(@"domain map scene validation failed table=%d",table!=0);
+        return false;
+    }
     const auto worldMap = Module(table, profile.worldMapModule, "HIBDEMNDBOP");
     const auto dispatcher = Module(table, profile.uiModule, GameNames().uiOwner);
     if (!worldMap || !dispatcher) return false;
@@ -179,6 +182,7 @@ static bool Preview(const Profile &profile, uint32_t difficulty) {
 
 static void HandleSource(void *owner, uint32_t difficulty, void *method) {
     const auto *profile = VerifiedProfile();
+    if (diagnosticsEnabled) Log(@"domain map target requested enabled=%d",Value(Option::DomainMap));
     if (profile && NSThread.isMainThread && Value(Option::DomainMap) && difficulty &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive && Preview(*profile, difficulty)) {
         if (diagnosticsEnabled) Log(@"domain_map_preview_opened");

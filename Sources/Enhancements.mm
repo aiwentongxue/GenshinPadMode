@@ -1,5 +1,6 @@
 #import "MobileBindings.hpp"
 #import "Options.hpp"
+#import "CameraOptions.hpp"
 #import <QuartzCore/QuartzCore.h>
 #import <mach/mach.h>
 #include <cmath>
@@ -31,6 +32,7 @@ template<size_t N> static bool Matches(uintptr_t address,const uint32_t (&words)
 #include "Features/Paimon.hpp"
 #include "Features/Distance.hpp"
 #include "Features/Teleport.hpp"
+#include "Features/TouchInteraction.hpp"
 
 namespace {
 using Action = void (*)(void *,void *);
@@ -124,18 +126,21 @@ bool UpdateDialogue() {
     }
     if (!ActiveGame()) return false;
     const bool world=WorldPage();
+    const bool touch=CurrentInputMode()!=InputMode::KeyboardMouse;
     void *talk = UI::Property(UI::FindObject("/Canvas/Dialogs/DialogLayer(Clone)/TalkDialog/GrpTalk"),"get_transform");
     if (UI::Visible(talk)) {
         sawDialogue=true;
         worldSince=0;
         auto choices=UI::Child(talk,"GrpSelect");
-        requestedKey=UI::Visible(choices) ? FirstChoice(choices) : Key::advanceDialogue;
+        requestedKey=touch ? Key::none : UI::Visible(choices) ? FirstChoice(choices) : Key::advanceDialogue;
+        if (touch && speaking && TouchInteraction::Due()) TouchInteraction::Dialogue(talk,choices);
         return true;
     }
     requestedKey=Key::none;
     const double now = CACurrentMediaTime();
     if (world && !sawDialogue) {
-        requestedKey=Key::interact;
+        if (!touch) requestedKey=Key::interact;
+        else if (speaking && TouchInteraction::Due()) TouchInteraction::World();
         worldSince=0;
         return true;
     }
@@ -150,6 +155,8 @@ bool ToggleDialogue() {
     worldSince=0;
     if (!UpdateDialogue()) return false;
     speaking=true;
+    TouchInteraction::reports=0;
+    TouchInteraction::nextAttempt=0;
     dialogueTimer=[NSTimer scheduledTimerWithTimeInterval:.080 repeats:YES block:^(NSTimer *) {
         if (!UpdateDialogue()) StopDialogue();
     }];
@@ -160,6 +167,7 @@ bool ToggleDialogue() {
 bool ApplyOption(Option id,int value) {
     if (!IsValid(id,value) || (value && !Ready(id))) return false;
     switch (id) {
+        case Option::WideAngle: case Option::HideFog: if (!ApplyCameraOption(id,value)) return false; break;
         case Option::ClearCharacter: SetVisibleCharacter(value); break;
         case Option::Distance: NativeCameraDistance::maximum.store(value / 10.f); break;
         case Option::RemoteCraft:
@@ -193,6 +201,7 @@ int Value(Option id) {
 bool Ready(Option id) {
     if (!NativeDomainMap::HasDrawable()) return false;
     switch (id) {
+        case Option::WideAngle: case Option::HideFog: return CameraOptionReady(id);
         case Option::Distance: return NativeCameraDistance::Ready();
         case Option::ClearCharacter: return true;
         case Option::RemoteCraft: return CraftAvailable();
@@ -231,7 +240,7 @@ void StartEnhancements() {
             status=true;
             unsigned available=0;
             for (size_t i=0;i<OptionCount;++i) if (Ready(static_cast<Option>(i))) available|=1u<<i;
-            Log(@"mobile features ready=%04x activeWorld=%d",available,WorldPage());
+            Log(@"mobile features ready=%04x activeWorld=%d teleport=%d",available,WorldPage(),NativeTeleport::Install(false));
         }
 #endif
         for (size_t i=0;i<OptionCount;++i) if (pending[i]) ApplyOption(static_cast<Option>(i),pending[i]);

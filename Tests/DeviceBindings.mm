@@ -1,4 +1,4 @@
-#import "GameUI.hpp"
+#import "MobileBindings.hpp"
 #import "ANRProvider.hpp"
 
 namespace PadMode {
@@ -44,6 +44,35 @@ void CheckBindings() {
     report(FindClass("Assembly-CSharp.dll","","SECTR_StreamingProfile"),"Init",0);
     report(FindClass("Assembly-CSharp.dll","","SECTR_RatioConfigPlatformProfile"),
         "GetRatioConfigPathOfCurrentStreamingProfile",0);
+    if (Mainland73()) {
+        // Scope this diagnostic to the material panel's source button and
+        // preview constructors. Never log titles or values from an item.
+        auto methods=GameAddress<void *(*)(void *,void **)>(GameSymbol::ClassMethods);
+        auto name=GameAddress<const char *(*)(void *)>(GameSymbol::MethodName);
+        auto argc=GameAddress<unsigned (*)(void *)>(GameSymbol::MethodParameterCount);
+        auto param=GameAddress<void *(*)(void *,unsigned)>(GameSymbol::MethodParameter);
+        auto ret=GameAddress<void *(*)(void *)>(GameSymbol::MethodResult);
+        auto cls=GameAddress<void *(*)(void *)>(GameSymbol::ClassFromType);
+        for (const char *owner:{"OOECEKFNCEI","KHFBDBNAIDJ"}) {
+            auto type=FindClass("Assembly-CSharp.dll","",owner);
+            if (!type) continue;
+            void *it=nullptr;
+            for (int n=0;n<180;n++) {
+                auto m=methods(type,&it);
+                if (!m) break;
+                unsigned count=argc(m);
+                const bool item=owner[0]=='O';
+                if (item ? (strcmp(ClassName(cls(ret(m))),"Void") || count>4) : strcmp(name(m),".ctor")) continue;
+                auto types=[NSMutableArray array];
+                for (unsigned i=0;i<count;i++)
+                    [types addObject:[NSString stringWithUTF8String:ClassName(cls(param(m,i)))]];
+                auto ptr=reinterpret_cast<uintptr_t>(MethodCode(m));
+                if (ptr && RuntimeImageRange(ptr-gameSlide,4,false))
+                    Log(@"source %s %s(%@)=%#lx",item?"material":"map",name(m),
+                        [types componentsJoinedByString:@","],ptr-gameSlide);
+            }
+        }
+    }
     done = true;
 }
 }

@@ -1,4 +1,5 @@
 #import "Game.hpp"
+#import "FrameGeneration.hpp"
 
 extern "C" {
 __attribute__((visibility("hidden"))) void *gpmControlRefreshContinuation;
@@ -220,6 +221,7 @@ void Select(void *context, int index, void *method) {
 void Show(void *dropdown, bool force, void *method) {
     if (void *context = FindDeviceContext(dropdown)) RebuildMenu(context, dropdown);
     ObserveGraphicsRow(dropdown);
+    auto expanded=PreviewFrameMenu(dropdown,true);
     GPMOriginalDropdownShow(dropdown, force, method);
 }
 

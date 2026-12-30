@@ -212,10 +212,14 @@ static void PresentFade(float fadeIn,float hold,float fadeOut,void *begin,void *
     }
 }
 
-static bool Install() {
+static bool Install(bool bind=true) {
+    auto reject=[](const char *name) {
+        if (diagnosticsEnabled) Log(@"teleport unavailable %s",name);
+        return false;
+    };
     if(ready)return true;
     const auto *p=VerifiedProfile();
-    if(!NSThread.isMainThread || !p || !NativeDomainMap::HasDrawable() || !(canvasGroupType = TypeObject("UnityEngine.UIModule.dll","UnityEngine","CanvasGroup")))return false;
+    if(!NSThread.isMainThread || !p || !NativeDomainMap::HasDrawable() || !(canvasGroupType = TypeObject("UnityEngine.UIModule.dll","UnityEngine","CanvasGroup")))return reject("canvas group");
     worldMapClass=Class(NativeDomainMap::MapPageName());
     loaderClass=Class("HDLDJIDEACP");
     canvasClass=FindClass("Assembly-CSharp.dll","MoleMole","MonoLoadingCanvas");
@@ -225,26 +229,27 @@ static bool Install() {
     canvasOffset=MemberOffset(loaderClass,"FJEAHNPBHAM","MonoLoadingCanvas");
     addGroup=FindTypeArgumentMethod(object,"AddComponent");
     setAlpha=group ? TypedMethod(group,"set_alpha","Void",{"Single"}) : nullptr;
-    if(!loaderClass || !canvasClass || !actionClass || canvasOffset<16 || canvasOffset>2048 ||
-       canvasOffset%sizeof(void *) || !addGroup || !setAlpha ||
-       !HasManagedField(actionClass,"method_ptr",16,"IntPtr") ||
-       !HasManagedField(actionClass,"m_target",32,"Object") ||
-       !worldMapClass ||
-       !Method(loaderClass,"SetupView","Void",{},p->setup) ||
-       !Method(loaderClass,"ClearView","Void",{},p->clear) ||
-       !Method(loaderClass,"EIGGBJFBFID","Void",{"Single"},p->progress) ||
-       !Method(loaderClass,"GOGCJMOPMKI","Void",{},p->fade) ||
-       !Method(loaderClass,"OLDOGKMLOAO","Void",{},p->fadeOut) ||
-       !Method(loaderClass,"OJEIKBNPBDJ","Void",{},p->dismiss))return false;
+    if (!loaderClass || !canvasClass || !actionClass || !worldMapClass) return reject("page type");
+    if (canvasOffset<16 || canvasOffset>2048 || canvasOffset%sizeof(void *)) return reject("loading canvas");
+    if (!addGroup || !setAlpha) return reject("group methods");
+    if (!HasManagedField(actionClass,"method_ptr",16,"IntPtr") ||
+        !HasManagedField(actionClass,"m_target",32,"Object")) return reject("action fields");
+    if (!Method(loaderClass,"SetupView","Void",{},p->setup) ||
+        !Method(loaderClass,"ClearView","Void",{},p->clear)) return reject("view lifecycle");
+    if (!Method(loaderClass,"EIGGBJFBFID","Void",{"Single"},p->progress) ||
+        !Method(loaderClass,"GOGCJMOPMKI","Void",{},p->fade) ||
+        !Method(loaderClass,"OLDOGKMLOAO","Void",{},p->fadeOut) ||
+        !Method(loaderClass,"OJEIKBNPBDJ","Void",{},p->dismiss)) return reject("fade methods");
     auto owner=static_cast<char *>(UIOwner());
     curtainClass=Class("GEIJNJMHADE");
     curtainCanvasClass=FindClass("Assembly-CSharp.dll","MoleMole","MonoCurtainCanvas");
-    if(!owner || !curtainClass || !curtainCanvasClass)return false;
+    if(!owner || !curtainClass || !curtainCanvasClass)return reject("curtain type");
     curtainOffset=MemberOffset(*(void **)owner,"LKGGGEPDJBA","GEIJNJMHADE");
     curtainCanvasOffset=MemberOffset(curtainClass,"FJEAHNPBHAM","MonoCurtainCanvas");
     curtainAlpha=Method(curtainClass,"FMOJFFJEDKD","Void",{"Single"},p->curtainAlpha);
     if(!curtainAlpha || curtainOffset<16 || curtainOffset>4096 || curtainOffset%sizeof(void *) ||
-       curtainCanvasOffset<16 || curtainCanvasOffset>2048 || curtainCanvasOffset%sizeof(void *))return false;
+       curtainCanvasOffset<16 || curtainCanvasOffset>2048 || curtainCanvasOffset%sizeof(void *))return reject("curtain fields");
+    if (!bind) return true;
     closeAddress=Address(p->mapClose);
     fadeAddress=Address(p->fade);
     dismissAddress=Address(p->dismiss);
@@ -252,7 +257,7 @@ static bool Install() {
           (originalSetup.load() || BindKnown((void*)Address(p->setup),(void*)Setup,setupPrefix,originalSetup)) &&
           (originalSchedule.load() || BindKnown((void*)Address(p->schedule),(void*)ScheduleUI,schedulePrefix,originalSchedule)) &&
           (originalScreenFade.load() || BindKnown((void*)Address(p->screenFade),(void*)PresentFade,screenFadePrefix,originalScreenFade));
-    return ready;
+    return ready || reject("callbacks");
 }
 
 static bool Set(bool requested) {

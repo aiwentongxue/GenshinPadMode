@@ -72,5 +72,5 @@ int main() {
     assert(!transition.takeShortFade(4.1,.5,1,.5,0));
     assert(!transition.takeMapClose(2,4.13,.5));
     assert(transition.takeMapClose(1,4.15,.5));
-    static_assert(anr::solverSize({2736,1260})==anr::Extent{1368,630});
+    static_assert(anr::solverSize({2736,1260})==anr::Extent{912,420});
 }

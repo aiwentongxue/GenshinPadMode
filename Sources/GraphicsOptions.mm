@@ -165,18 +165,8 @@ void Refresh(void *dropdown,void *method) {
         original(dropdown,method);
         return;
     }
-    FrameMenu menu;
-    if (!Menu(dropdown,menu,true)) { original(dropdown,method); return; }
-    int *value=reinterpret_cast<int *>(static_cast<char *>(dropdown)+256);
-    int previous=*value;
-    int display=previous;
-    if (previous==menu.sixty) {
-        if (starSelected && menu.interpolated>=0) display=menu.interpolated;
-        else if (extraSelected && menu.normal120>=menu.original) display=menu.normal120;
-    }
-    *value=display;
+    auto caption=PreviewFrameMenu(dropdown,false);
     original(dropdown,method);
-    if (*value==display) *value=previous;
 }
 void SetFPS(void *dropdown,int value,void *method) {
     auto original=Native<UpdateFn>(GameHook::SelectFPS);
@@ -249,6 +239,15 @@ void Install() {
 }
 } // namespace
 
+FramePreview PreviewFrameMenu(void *dropdown,bool opening) {
+    if (!hooked || modifying || Identify(dropdown)!=Row::FPS) return {};
+    FrameMenu menu;
+    if (!Menu(dropdown,menu,true)) return {};
+    auto value=reinterpret_cast<int *>(static_cast<char *>(dropdown)+256);
+    int selected=menu.shownIndex(*value,starSelected,extraSelected);
+    if (opening) Log(@"fps expanded selection=%d native=%d ANR=%d",selected,*value,starSelected);
+    return FramePreview(value,selected);
+}
 bool CanOfferSpatial() { return !spatialObserved.load() && policy.spatial==Capability::Absent; }
 void ObserveNativeSpatial() { spatialObserved.store(true); }
 bool ANRChosen() { return starSelected; }

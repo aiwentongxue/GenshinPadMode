@@ -30,10 +30,27 @@ struct FrameMenu {
         if (policy.offerANR()) interpolated = count;
         return true;
     }
+    int shownIndex(int native,bool star,bool extra) const {
+        if (native!=sixty || native<0) return native;
+        if (star && interpolated>=original) return interpolated;
+        if (extra && normal120>=original) return normal120;
+        return native;
+    }
     int nativeIndex(int selected) const {
         if (selected < 0) return -1;
         if (selected < original) return selected;
         return selected == interpolated || selected == normal120 ? sixty : -1;
     }
+};
+// Hold the display index for the entire caption or expanded list build.
+// The game's enum is restored immediately after its original UI call.
+struct FramePreview {
+    int *field=nullptr;
+    int native=0, shown=0;
+    FramePreview()=default;
+    FramePreview(int *value,int index):field(value),native(*value),shown(index) { *value=index; }
+    FramePreview(const FramePreview &)=delete;
+    FramePreview &operator=(const FramePreview &)=delete;
+    ~FramePreview() { if (field && *field==shown) *field=native; }
 };
 } // namespace PadMode

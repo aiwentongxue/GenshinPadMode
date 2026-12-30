@@ -4,6 +4,23 @@ using namespace PadMode;
 
 int main() {
     FramePolicy policy{};
+    {
+        constexpr int rates[]{30,60,120};
+        FrameMenu m;
+        assert(m.read(rates,3,{Capability::Native,Capability::Native,true,true,true,true,true,true}));
+        int game=1;
+        for (int pass=0;pass<3;++pass) {
+            { FramePreview caption(&game,m.shownIndex(game,true,false)); assert(game==3); }
+            assert(game==1);
+            { FramePreview expanded(&game,m.shownIndex(game,true,false)); assert(game==3); }
+            assert(game==1);
+        }
+        assert(m.shownIndex(game,false,false)==1);
+        assert(m.shownIndex(2,true,false)==2);
+        assert(m.shownIndex(0,true,false)==0);
+        { FramePreview preview(&game,3); game=2; }
+        assert(game==2);
+    }
     assert(!policy.add120() && !policy.offerSpatial() && !policy.offerANR());
     policy.highRefresh = policy.scaler = true;
     assert(!policy.add120() && !policy.offerSpatial());

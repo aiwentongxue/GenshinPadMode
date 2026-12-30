@@ -1,5 +1,6 @@
 #import "Game.hpp"
 #import "RenderTrial.hpp"
+#import "CameraOptions.hpp"
 #import "FrameGeneration.hpp"
 #import <os/proc.h>
 #import <mach/mach.h>
@@ -196,7 +197,9 @@ void RebuildCameraTargets(void *targets) {
 }
 
 void BeginPostProcess(void *targets) {
+    BeforeWorldCull(targets);
     ScaleSceneTargets(targets, GPMOriginalPostProcess, false);
+    AfterWorldCull(targets);
 }
 
 bool FindGraphics() {
@@ -718,6 +721,12 @@ void RefreshGraphics() {
     static CFTimeInterval sampleAt;
     if (CACurrentMediaTime() > sampleAt) {
         sampleAt = CACurrentMediaTime() + 5;
+        if (ANRChosen() && gameLink) {
+            CADisplayLink *frameClock=gameLink;
+            CAFrameRateRange r=frameClock.preferredFrameRateRange;
+            Log(@"base cadence range=%.0f..%.0f preferred=%.0f interval_ms=%.3f max_drawables=%lu",
+                r.minimum,r.maximum,r.preferred,(frameClock.targetTimestamp-frameClock.timestamp)*1000.,gameLayer.maximumDrawableCount);
+        }
         task_vm_info_data_t stats{};
         mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
         if (task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&stats,&n)==KERN_SUCCESS)
@@ -740,6 +749,7 @@ void RefreshGraphics() {
     void *camera = MainCamera();
     const bool world = IsWorldCamera(camera);
     sawWorld = world;
+    TrackCamera(camera,world);
 #if defined(GPM_DEVICE_TESTS)
     if (graphicsReady) CheckBindings();
     RunDeviceChecks(world);

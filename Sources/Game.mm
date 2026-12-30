@@ -196,16 +196,28 @@ bool FindFieldOffset(void *type, const char *fieldName, const char *fieldType, u
     const auto name = GameAddress<const char *(*)(void *)>(GameSymbol::FieldName);
     const auto flags = GameAddress<unsigned (*)(void *)>(GameSymbol::FieldFlags);
     const auto location = GameAddress<unsigned (*)(void *)>(GameSymbol::FieldOffset);
-    void *iterator = nullptr;
-    for (unsigned index = 0; index < 256; ++index) {
-        void *field = next(type, &iterator);
-        if (!field) break;
-        const char *actual = name(field);
-        if (!actual || strcmp(actual, fieldName) || (flags(field) & 0x10)) continue;
-        const unsigned candidate = location(field);
-        if (candidate >= 16 && candidate < 8192 && candidate % alignof(void *) == 0 &&
-            HasField(type, candidate, fieldType)) {
-            offset = candidate;
+    const auto parent=GameAddress<void *(*)(void *)>(GameSymbol::ClassParent);
+    const auto metadata=GameAddress<void *(*)(void *)>(GameSymbol::FieldType);
+    const auto from=GameAddress<void *(*)(void *)>(GameSymbol::ClassFromType);
+    const auto typeName=GameAddress<const char *(*)(void *)>(GameSymbol::ClassName);
+    // Value fields have their own alignment. An inherited field still belongs
+    // to its declaring class, e.g. Action.method_ptr is declared on Delegate.
+    unsigned alignment=alignof(void *);
+    if (!strcmp(fieldType,"Single") || !strcmp(fieldType,"Int32") || !strcmp(fieldType,"UInt32")) alignment=4;
+    if (!strcmp(fieldType,"Boolean") || !strcmp(fieldType,"Byte")) alignment=1;
+    for (unsigned level=0; type && level<32; ++level,type=parent(type)) {
+        void *iterator=nullptr;
+        for (unsigned index=0;index<4096;++index) {
+            auto field=next(type,&iterator);
+            if (!field) break;
+            auto key=name(field);
+            if (!key || strcmp(key,fieldName) || (flags(field)&0x10)) continue;
+            unsigned candidate=location(field);
+            if (candidate<16 || candidate>=8192 || candidate%alignment) continue;
+            auto cls=from(metadata(field));
+            const char *kind=cls ? typeName(cls) : nullptr;
+            if (!kind || strcmp(kind,fieldType)) continue;
+            offset=candidate;
             return true;
         }
     }

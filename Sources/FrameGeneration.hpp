@@ -1,4 +1,5 @@
 #pragma once
+#include "FramePolicy.hpp"
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -13,6 +14,7 @@ bool PreparingSecondDrawable();
 void PrepareInterpolation(CAMetalLayer *layer);
 void MarkInterpolationDrawable(id<CAMetalDrawable> drawable);
 MTLRenderPassDescriptor *InterpolationPass(id<MTLCommandBuffer> buffer,MTLRenderPassDescriptor *pass,bool world);
+FramePreview PreviewFrameMenu(void *dropdown,bool opening);
 bool ANRChosen();
 void ConfigureFrameMenu();
 NSString *FrameMenuStatus();

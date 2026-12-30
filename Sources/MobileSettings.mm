@@ -195,7 +195,12 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
     else if (key==SpatialRow) SetSpatial(value);
     else ok=SetOption(static_cast<Option>(key),value);
     [self reload];
-    if (!ok) [self alert:@"暂时无法应用" body:@"当前场景不满足条件，已保留原设置。"];
+    if (!ok) {
+        Log(@"mobile option failed id=%ld",(long)key);
+        NSString *cause=key==int(Option::ShortTeleport) ? @"传送页面或遮罩暂未就绪，原有传送流程保持不变。" :
+            @"未能确认游戏页面或渲染状态，已保留原设置。";
+        [self alert:@"暂时无法应用" body:cause];
+    }
 }
 - (void)changed:(UISwitch *)sender { [self apply:sender.tag value:sender.on]; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)indexPath {

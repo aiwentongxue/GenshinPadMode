@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 namespace anr {
 struct Extent {
@@ -23,7 +24,9 @@ constexpr bool nearSize(Extent a, Extent b) {
 // The camera can be a different size from both Spatial and the display.
 // Keep the inference grid stable across in-game changes to render scale.
 constexpr unsigned solverScale(unsigned width, unsigned height) {
-    return width >= 2160 && height >= 2160 ? 3 : 2;
+    // Fit the mobile solver to ~one million input pixels per pair. This
+    // leaves room for a native-size UI and the original render targets.
+    return uint64_t(width)*height>2560ull*1080ull ? 3 : 2;
 }
 
 // Dynamic FG-V.B20 model bounds. Only the inference textures are clamped.

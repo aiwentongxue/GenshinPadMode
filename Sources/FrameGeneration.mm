@@ -16,6 +16,44 @@
 
 #if defined(GPM_ANR)
 #include "anr_live.h"
+// The native game remains at 60. Request a separate high-refresh cadence
+// exclusively for presenting interpolated pairs on the game's screen.
+@interface GPMFrameClock : NSObject
+@property(nonatomic) CFTimeInterval first;
+@property(nonatomic) NSUInteger ticks;
+@end
+@implementation GPMFrameClock
+- (void)tick:(CADisplayLink *)sender {
+#if defined(GPM_DEVICE_TESTS)
+    if (!_first) _first=sender.timestamp;
+    ++_ticks;
+    double elapsed=sender.timestamp-_first;
+    if (elapsed>=5) {
+        double duration=sender.targetTimestamp-sender.timestamp;
+        PadMode::Log(@"ANR cadence callbacks=%.2f target_interval_ms=%.3f thermal=%ld",
+            (_ticks-1)/elapsed,duration*1000,(long)NSProcessInfo.processInfo.thermalState);
+        _first=0; _ticks=0;
+    }
+#else
+    (void)sender;
+#endif
+}
+@end
+static CADisplayLink *presentationLink;
+static void DisplayCadence(bool enabled) {
+    if (!NSThread.isMainThread) return;
+    if (!enabled) {
+        [presentationLink invalidate];
+        presentationLink=nil;
+        return;
+    }
+    if (presentationLink) return;
+    auto screen=PadMode::GameWindow().windowScene.screen;
+    if (screen.maximumFramesPerSecond<120) return;
+    presentationLink=[screen displayLinkWithTarget:[GPMFrameClock new] selector:@selector(tick:)];
+    presentationLink.preferredFrameRateRange=CAFrameRateRangeMake(120,120,120);
+    [presentationLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
 using Tex = id<MTLTexture>;
 using CB = id<MTLCommandBuffer>;
 using Draw = id<CAMetalDrawable>;
@@ -46,7 +84,6 @@ using Packet = std::shared_ptr<Frame>;
 namespace {
 
 using namespace PadMode;
-constexpr double halfStep = 1./120;
 constexpr auto outputFormat = MTLPixelFormatBGRA8Unorm;
 static char screenKey, inputsKey, owner;
 static thread_local bool publishing;
@@ -122,7 +159,6 @@ struct Frame {
     Seq n, stamp;
     double begin;
     bool inPlace = false;
-    double realDuration = halfStep;
     Frame(Slot *s, Seq i, double t) : slot(s), n(i), stamp(epoch), begin(t) {}
     ~Frame() { slot->busy = false; }
     bool valid() const { return active() && stamp == epoch; }
@@ -269,7 +305,7 @@ static void publishReal(const Packet &packet, CB b) {
       if (keep->valid() && done.status != MTLCommandBufferStatusCompleted)
           fault("real GPU");
     }];
-    [b presentDrawable:d afterMinimumDuration:packet->realDuration];
+    [b presentDrawable:d];
     [b commit];
     publishing = false;
 }
@@ -382,6 +418,10 @@ static bool onPresent(CB b,Draw d,double step) {
       // A history prime also reads these textures. Keep its slot busy until
       // completion, even on a queue that does not retain resources.
       (void)packet;
+#if defined(GPM_DEVICE_TESTS)
+      if (packet->n%180==0) Log(@"ANR GPU frame=%llu gpu_ms=%.3f encode_to_gpu_ms=%.3f",
+          packet->n,1000*(done.GPUEndTime-done.GPUStartTime),1000*(done.GPUStartTime-packet->begin));
+#endif
       if (done.status != MTLCommandBufferStatusCompleted)
           fault("game GPU");
     }];
@@ -421,24 +461,16 @@ static bool installCallbacks(Class type) {
             });
         } else if (name==plain) {
             hook=imp_implementationWithBlock(^(CB b,Draw d) {
-                if (onPresent(b,d,-1)) {
-                    publishing=true;
-                    [b presentDrawable:d afterMinimumDuration:halfStep];
-                    publishing=false;
-                    return;
-                }
+                onPresent(b,d,-1);
                 ((void (*)(id,SEL,id))original)(b,name,d);
             });
         } else {
             hook=imp_implementationWithBlock(^(CB b,Draw d,double v) {
                 if (onPresent(b,d,name==time ? -1 : v)) {
-                    if (name==time) {
-                        publishing=true;
-                        [b presentDrawable:d afterMinimumDuration:halfStep];
-                        publishing=false;
-                        return;
-                    }
-                    v=halfStep;
+                    publishing=true;
+                    [b presentDrawable:d];
+                    publishing=false;
+                    return;
                 }
                 ((void (*)(id,SEL,id,double))original)(b,name,d,v);
             });
@@ -478,7 +510,10 @@ bool SceneSupportsANR() { return verified && !failed; }
 bool InterpolationActive() { return active() && visible; }
 bool InterpolationFailed() { return failed; }
 void Interpolate(bool value) {
-    if (requested.exchange(value)!=value) reset(value ? "enabled" : "inactive");
+    if (requested.exchange(value)!=value) {
+        DisplayCadence(value);
+        reset(value ? "enabled" : "inactive");
+    }
 }
 void InvalidateHistory() { reset("new scene"); }
 void CalibrateClip(float a,float b) {
