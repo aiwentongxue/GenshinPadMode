@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <os/proc.h>
 #include "ANR/SolverGrid.hpp"
+#include "ANR/SceneCapture.hpp"
 #include "ANR/PairPacing.hpp"
 #include <algorithm>
 #include <array>
@@ -656,16 +657,22 @@ RP InterpolationPass(CB b,RP pass,bool world) {
     }
 #endif
     GPMFrameInputs *inputs=objc_getAssociatedObject(b,&inputsKey);
-    // Another lighting pass for the same camera can follow motion vectors
-    // before the TAA resolve. Keep those vectors only on this same command
-    // buffer, depth attachment and still-unresolved scene. A new geometry
-    // pass always starts a new capture.
-    bool sameScene=lighting && inputs && z==inputs.geometryDepth && !inputs.taa && !inputs.spatial;
-    if ((geometry || (lighting && !sameScene)) && z.pixelFormat==MTLPixelFormatDepth32Float && readable(z) &&
+    if ((geometry || lighting) && z.pixelFormat==MTLPixelFormatDepth32Float && readable(z) &&
         matches(c,z) && (lighting || [z.label hasPrefix:@"InnerTarget of MainCamera"])) {
-        inputs=[GPMFrameInputs new];
-        inputs.begin=now(); inputs.geometryDepth=z;
-        objc_setAssociatedObject(b,&inputsKey,inputs,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        const anr::CameraPass camera{geometry,inputs && z==inputs.geometryDepth,
+            pass.depthAttachment.loadAction==MTLLoadActionLoad,bool(inputs.spatial)};
+        if (!camera.continuesCapture()) {
+            inputs=[GPMFrameInputs new];
+            inputs.begin=now(); inputs.geometryDepth=z;
+            objc_setAssociatedObject(b,&inputsKey,inputs,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+#if defined(GPM_DEVICE_TESTS)
+        else if (inputs.taa && inputs.velocity) {
+            static std::atomic_uint retained;
+            unsigned count=++retained;
+            if (count<=3 || count%120==0) Log(@"ANR post-TAA lighting retained=%u",count);
+        }
+#endif
     }
     if (!inputs) return pass;
     if (z && z==inputs.geometryDepth && matches(c,z) && pass.depthAttachment.loadAction==MTLLoadActionLoad &&

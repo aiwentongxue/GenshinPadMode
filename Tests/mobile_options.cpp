@@ -5,6 +5,7 @@
 #include "../Sources/Features/TeleportTransition.hpp"
 #include "../Sources/ANR/SolverGrid.hpp"
 #include "../Sources/ANR/PairPacing.hpp"
+#include "../Sources/ANR/SceneCapture.hpp"
 #include "../Sources/Features/WorldOptions.hpp"
 #include "../Sources/Features/SceneDetailPolicy.hpp"
 #include "../Sources/Features/ControllerSprites.hpp"
@@ -13,6 +14,12 @@
 
 using namespace PadMode;
 int main() {
+    // The only continuation is a light pass reloading its own depth,
+    // still waiting for Spatial. This includes a post-TAA light pass.
+    for (int mask=0;mask<16;++mask) {
+        anr::CameraPass pass{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8)};
+        assert(pass.continuesCapture()==(mask==6));
+    }
     static_assert(OptionCount==16);
     {
         using namespace DesktopControllerUI;
