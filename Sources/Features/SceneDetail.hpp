@@ -322,12 +322,22 @@ struct MeshSetting {
         static void *type=FindClass("UnityEngine.CoreModule.dll","UnityEngine","QualitySettings");
         static auto get=TypedMethod(type,"get_lodBias","Single",{});
         static auto set=TypedMethod(type,"set_lodBias","Void",{"Single"});
+        static bool reported;
+        if (diagnosticsEnabled && !reported) {
+            Log(@"mesh_lod methods type=%d getter=%d setter=%d",type!=nullptr,get!=nullptr,set!=nullptr);
+            reported=true;
+        }
         if (!get || !set) return;
         auto read=[&]() {
             void *box=Call(get);
             return HasType(box,"Single") ? UI::Read<float>(box,16) : 0.f;
         };
         auto current=read();
+        if (diagnosticsEnabled) {
+            static float reportedValue=-1;
+            if (reportedValue!=current) Log(@"mesh_lod value=%.3f",current);
+            reportedValue=current;
+        }
         if (!(current>0 && std::isfinite(current))) return;
         if (!applied || fabsf(current-applied)>.0001f) {
             original=current;

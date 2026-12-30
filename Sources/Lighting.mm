@@ -61,7 +61,9 @@ Pipeline __attribute__((ns_returns_retained)) PipelineDetailed(id device,SEL cmd
 }
 void PipelineChanged(id self,SEL sel,Pipeline state) {
     setPipeline(self,sel,state);
-    if (MFXSceneLightingTracksMaterialBindings()) MFXSceneLightingObservePipeline(self,state);
+    // Discover the deferred pipeline before a setting can be enabled.
+    // Material-slot tracking only starts after an effect is selected.
+    if (MFXSceneLightingNeedsFrameTracking()) MFXSceneLightingObservePipeline(self,state);
 }
 void TextureChanged(id self,SEL sel,Texture texture,NSUInteger i) {
     setTexture(self,sel,texture,i);

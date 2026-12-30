@@ -44,6 +44,22 @@ void CheckBindings() {
     report(FindClass("Assembly-CSharp.dll","","SECTR_StreamingProfile"),"Init",0);
     report(FindClass("Assembly-CSharp.dll","","SECTR_RatioConfigPlatformProfile"),
         "GetRatioConfigPathOfCurrentStreamingProfile",0);
+    auto methods=GameAddress<void *(*)(void *,void **)>(GameSymbol::ClassMethods);
+    auto methodName=GameAddress<const char *(*)(void *)>(GameSymbol::MethodName);
+    auto argc=GameAddress<unsigned (*)(void *)>(GameSymbol::MethodParameterCount);
+    for (const char *name:{"QualitySettings","LODGroup","Terrain","Camera","MiHoYoGrassGlobalConfigurator"}) {
+        auto cls=FindClass(!strcmp(name,"Terrain")?"UnityEngine.TerrainModule.dll":"UnityEngine.CoreModule.dll",
+                           "UnityEngine",name);
+        if (!cls) continue;
+        void *iter=nullptr;
+        for (int i=0;i<400;++i) {
+            auto method=methods(cls,&iter);
+            if (!method) break;
+            auto fn=methodName(method);
+            if (fn && (strcasestr(fn,"lod") || strcasestr(fn,"distance") || strcasestr(fn,"tree")))
+                Log(@"scene API %s.%s/%u",name,fn,argc(method));
+        }
+    }
     done = true;
 }
 }

@@ -434,6 +434,7 @@ id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPass
     id<MTLTexture> color = pass.colorAttachments[0].texture;
     NSString *label = color.label;
 #if defined(GPM_DEVICE_TESTS)
+    if (sawWorld.load()) SampleSpatialPass(buffer,pass);
     if ([label isEqualToString:@"Context Medium Buffer 2"])
         reportedPostProcess = Dimensions(CGSizeMake(color.width, color.height));
     if ([label hasPrefix:@"TAART"])
@@ -487,9 +488,6 @@ void EncodeSpatial(id<MTLFXSpatialScaler> scaler, SEL selector, id<MTLCommandBuf
         lastInput=dims;
     }
     originalSpatialEncode(scaler, selector, buffer);
-#if defined(GPM_DEVICE_TESTS)
-    if (sawWorld.load()) RecordWorldSample(buffer,scaler.outputTexture);
-#endif
 }
 
 id<MTLFXSpatialScaler> __attribute__((ns_returns_retained)) MakeSpatial(

@@ -1,16 +1,19 @@
 #import "WorldSamples.hpp"
 #import "../Sources/Game.hpp"
 #include <atomic>
+#import <objc/runtime.h>
 
 namespace PadMode {
 namespace {
 std::atomic<unsigned> pendingSample;
 }
-void RequestWorldSample(unsigned stage) { pendingSample=stage; }
+void RequestWorldSample(unsigned stage) {
+    if (pendingSample.exchange(stage) && !stage) Log(@"qa world sample missed");
+}
 
 // A test request captures one native Spatial result before HUD composition.
 // No screen capture, video stream, player text, menu or account data is needed.
-void RecordWorldSample(id<MTLCommandBuffer> buffer,id<MTLTexture> color) {
+static void RecordWorldSample(id<MTLCommandBuffer> buffer,id<MTLTexture> color) {
     if (!pendingSample || ![color.label isEqualToString:@"MetalFX_Upscaled"] ||
         color.pixelFormat!=MTLPixelFormatBGRA8Unorm || color.textureType!=MTLTextureType2D ||
         color.sampleCount!=1 || color.framebufferOnly || !color.width || !color.height ||
@@ -46,5 +49,21 @@ void RecordWorldSample(id<MTLCommandBuffer> buffer,id<MTLTexture> color) {
             }
         });
     }];
+}
+
+void SampleSpatialPass(id<MTLCommandBuffer> buffer,MTLRenderPassDescriptor *pass) {
+    static char key;
+    if (!pendingSample || !pass || !buffer) return;
+    // The scaler itself outputs to the display. Save the transient texture
+    // produced by its scale pass, right before the sharpen encoder begins.
+    id<MTLTexture> previous=objc_getAssociatedObject(buffer,&key);
+    if (previous) {
+        objc_setAssociatedObject(buffer,&key,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        RecordWorldSample(buffer,previous);
+        return;
+    }
+    auto out=pass.colorAttachments[0];
+    if (out.storeAction==MTLStoreActionStore && [out.texture.label isEqualToString:@"MetalFX_Upscaled"])
+        objc_setAssociatedObject(buffer,&key,out.texture,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 }

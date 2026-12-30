@@ -114,7 +114,7 @@ static simd_float3 lightsPosition;
 static CFTimeInterval environmentTime;
 static uintptr_t environmentView;
 static simd_float3 environmentPosition;
-static char geometryKey, lightingKey, materialLayoutKey;
+static char geometryKey, lightingKey, materialLayoutKey, deferredKey;
 
 static BOOL ReportOnce(unsigned flag) {
     return GPM_LIGHTING_DIAGNOSTICS &&
@@ -553,7 +553,16 @@ static MFXLightingGeometry *DeferredInputs(GPMWorldFrameContext *frame, MTLRende
 
     MFXLightingGeometry *geometry = objc_getAssociatedObject(frame, &geometryKey);
     const BOOL stored = [frame hasStoredColor:geometry.normals alongside:nil];
-    if (geometry.depth == depth && !geometry.scene && stored) return geometry;
+    if (geometry.depth == depth && !geometry.scene && stored) {
+        if (ReportOnce(128)) GPMWorldLog(@"lighting geometry matches deferred pass");
+        return geometry;
+    }
+#if defined(GPM_DEVICE_TESTS)
+    static atomic_uint unmatched;
+    if (atomic_fetch_add(&unmatched,1)<6)
+        GPMWorldLog(@"lighting no match frame=%llu geometry=%d depth=%d stored=%d paired=%d",frame.identifier,
+            geometry!=nil,geometry.depth==depth,stored,geometry.scene!=nil);
+#endif
     if (ReportOnce(2))
         GPMWorldLog(@"scene_lighting inputs waiting geometry=%d depth_match=%d normals_stored=%d",
             geometry != nil, geometry.depth == depth, stored);
@@ -601,6 +610,11 @@ id<MTLRenderCommandEncoder> MFXSceneLightingObservePass(GPMWorldFrameContext *fr
             GPMWorldLog(@"scene_lighting geometry buffers paired width=%lu height=%lu",
                 depth.width, depth.height);
         objc_setAssociatedObject(frame, &geometryKey, geometry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+#if defined(GPM_DEVICE_TESTS)
+        static atomic_uint inputFrames;
+        if (atomic_fetch_add(&inputFrames,1)<6) GPMWorldLog(@"lighting geometry frame=%llu store=%lu",frame.identifier,
+            (unsigned long)base.storeAction);
+#endif
         if (PaimoniaSubsurfaceNeedsMaterials()) {
             __weak GPMWorldFrameContext *context = frame;
             return MFXSubsurfaceRecord(encoder, depth, ^id<MTLRenderCommandEncoder>(MTLRenderPassDescriptor *maskPass) {
@@ -638,7 +652,8 @@ static void SnapshotMaterialInputs(MFXLightingGeometry *geometry) {
 }
 
 void MFXSceneLightingObservePipeline(id<MTLRenderCommandEncoder> encoder, id<MTLRenderPipelineState> state) {
-    const BOOL deferred = [state.label isEqualToString:@"Hidden/Internal-DeferredShading"];
+    const BOOL deferred = [state.label isEqualToString:@"Hidden/Internal-DeferredShading"] ||
+        (objc_getAssociatedObject(encoder,&lightingKey) && objc_getAssociatedObject(state,&deferredKey));
     if (!deferred && !MFXSceneLightingTracksMaterialBindings()) return;
     MFXLightingGeometry *geometry = objc_getAssociatedObject(encoder, &lightingKey);
     if (deferred) geometry.deferred = YES;
@@ -655,7 +670,11 @@ void MFXSceneLightingReflectDeferred(id<MTLRenderPipelineState> state, MTLRender
         if (binding.isUsed && binding.type == MTLBindingTypeTexture && binding.index < names.count &&
             [binding.name isEqualToString:names[binding.index]]) matched |= 1u << binding.index;
     }
+    // The game can clear the label on the compiled state. Its descriptor
+    // was checked for the deferred shader before reflection was requested.
+    objc_setAssociatedObject(state,&deferredKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (matched == 0xf) objc_setAssociatedObject(state, &materialLayoutKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (ReportOnce(32)) GPMWorldLog(@"lighting deferred reflection slots=%x",matched);
 }
 
 BOOL MFXSceneLightingTracksMaterialBindings(void) {
@@ -799,7 +818,10 @@ void MFXSceneLightingFinish(GPMWorldFrameContext *frame, id<MTLRenderCommandEnco
         atomic_fetch_sub_explicit(&materialEncoders, 1, memory_order_relaxed);
     }
     objc_setAssociatedObject(encoder, &lightingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!geometry.deferred) return;
+    if (!geometry.deferred) {
+        if (ReportOnce(64)) GPMWorldLog(@"lighting deferred pipeline was not observed");
+        return;
+    }
     if (!atomic_exchange(&observedBoundary,true)) GPMWorldLog(@"lighting boundary verified");
     uint32_t effects = EffectiveEffects();
     if (!geometry.diffusionMask) effects &= ~MFXLightingSubsurface;
