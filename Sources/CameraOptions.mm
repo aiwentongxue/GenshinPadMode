@@ -3,7 +3,7 @@
 #import "MobileBindings.hpp"
 #import "FrameGeneration.hpp"
 #include "Features/WideAngleProjection.hpp"
-#include <unordered_set>
+#include "Features/WorldOptions.hpp"
 
 namespace PadMode {
 namespace {
@@ -19,36 +19,38 @@ Camera world;
 float scale;
 bool resetRequired;
 void *activeScene,*readFog,*writeFog;
-std::unordered_set<int> ownedFog;
+FogControl fog;
+bool lensAvailable;
 struct Fog { int scene; bool on; };
-Fog ReadFog() {
-    if (!IsWorldCamera(MainCamera())) return {};
+bool ResolveFog() {
     if (!activeScene || !readFog || !writeFog) {
         auto scene=FindClass("UnityEngine.CoreModule.dll","UnityEngine.SceneManagement","SceneManager");
         auto settings=FindClass("UnityEngine.CoreModule.dll","UnityEngine","RenderSettings");
         activeScene=TypedMethod(scene,"GetActiveScene","Scene",{});
         readFog=TypedMethod(settings,"get_fog","Boolean",{});
         writeFog=TypedMethod(settings,"set_fog","Void",{"Boolean"});
-        if (!activeScene || !readFog || !writeFog) return {};
     }
+    return activeScene && readFog && writeFog;
+}
+Fog ReadFog() {
+    if (!IsWorldCamera(MainCamera()) || !ResolveFog()) return {};
     void *id=Call(activeScene), *value=Call(readFog);
     if (!HasType(id,"Scene") || !HasType(value,"Boolean")) return {};
     return {UI::Read<int>(id,16),UI::Read<bool>(value,16)};
 }
 bool SetFog(bool hide) {
     auto f=ReadFog();
-    if (!f.scene) return !hide;
-    if (!hide && !ownedFog.count(f.scene)) return true;
-    if (f.on==hide) {
+    if (!f.scene) return true; // apply or restore on the next world frame
+    auto action=fog.plan(hide,f.scene,f.on);
+    if (action!=FogControl::Change::none) {
         bool next=!hide;
         void *args[]={&next};
         if (!UI::Invoke(nullptr,writeFog,args)) return false;
         auto observed=ReadFog();
         if (observed.scene!=f.scene || observed.on!=next) return false;
-        if (hide) ownedFog.insert(f.scene);
         Log(@"fog scene=%d hidden=%d",f.scene,hide);
     }
-    if (!hide) ownedFog.erase(f.scene);
+    fog.confirmed(hide,f.scene,action!=FogControl::Change::none);
     return true;
 }
 float Lens() {
@@ -108,17 +110,24 @@ bool Prepare(void *camera) {
         resetRequired=Value(Option::WideAngle)>0;
     }
     Projection projection;
-    return ReadProjection(world.getProjection,projection);
+    if (!ReadProjection(world.getProjection,projection)) return false;
+    lensAvailable=true;
+    return true;
 }
 } // namespace
 bool CameraOptionReady(Option id) {
     if (!Mainland73() || !NSThread.isMainThread) return false;
-    return id==Option::WideAngle ? Prepare(MainCamera()) : id==Option::HideFog && ReadFog().scene!=0;
+    if (id==Option::HideFog) return ResolveFog();
+    if (id==Option::WideAngle) return lensAvailable || Prepare(MainCamera());
+    return false;
 }
 bool ApplyCameraOption(Option id,int value) {
-    if (id==Option::HideFog) return SetFog(value!=0);
+    if (id==Option::HideFog) {
+        if (!IsWorldCamera(MainCamera())) Log(@"fog deferred hidden=%d",value!=0);
+        return SetFog(value!=0);
+    }
     if (id!=Option::WideAngle) return false;
-    if (value && (!Prepare(MainCamera()) || !Bind(GameHook::WorldLens,SetLens))) return false;
+    if (value && (!CameraOptionReady(id) || !Bind(GameHook::WorldLens,SetLens))) return false;
     resetRequired=Value(Option::WideAngle)!=value;
     if (resetRequired) InvalidateHistory();
     return true;
@@ -126,8 +135,9 @@ bool ApplyCameraOption(Option id,int value) {
 void TrackCamera(void *camera,bool isWorld) {
     if (!Mainland73()) return;
     if (!isWorld) return;
-    if (Value(Option::WideAngle) && camera!=world.object) Prepare(camera);
-    if (Value(Option::HideFog) || !ownedFog.empty()) SetFog(Value(Option::HideFog));
+    if (!lensAvailable || (Value(Option::WideAngle) && camera!=world.object)) Prepare(camera);
+    bool hidden=Value(Option::HideFog);
+    if (fog.needsUpdate(hidden)) SetFog(hidden);
 }
 void BeforeWorldCull(void *layer) {
     if (!NSThread.isMainThread || layer!=world.layer || !world.object ||

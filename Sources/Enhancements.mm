@@ -1,3 +1,4 @@
+#import "MetalBindings.hpp"
 #import "MobileBindings.hpp"
 #import "Options.hpp"
 #import "CameraOptions.hpp"
@@ -5,6 +6,9 @@
 #import <mach/mach.h>
 #include <cmath>
 #include <utility>
+#include <map>
+#import <os/proc.h>
+#include "Features/SceneDetailPolicy.hpp"
 #include "Features/TeleportTransition.hpp"
 #include "Features/DialoguePulse.hpp"
 
@@ -29,6 +33,7 @@ template<size_t N> static bool Matches(uintptr_t address,const uint32_t (&words)
     return EntryMatches(address,words,sizeof(words));
 }
 #include "Features/DomainMap.hpp"
+#include "Features/SceneDetail.hpp"
 #include "Features/Paimon.hpp"
 #include "Features/Distance.hpp"
 #include "Features/Teleport.hpp"
@@ -167,6 +172,7 @@ bool ToggleDialogue() {
 bool ApplyOption(Option id,int value) {
     if (!IsValid(id,value) || (value && !Ready(id))) return false;
     switch (id) {
+        case Option::SceneDetail: if (!NativeSceneDetail::Apply(value)) return false; break;
         case Option::WideAngle: case Option::HideFog: if (!ApplyCameraOption(id,value)) return false; break;
         case Option::ClearCharacter: SetVisibleCharacter(value); break;
         case Option::Distance: NativeCameraDistance::maximum.store(value / 10.f); break;
@@ -201,6 +207,8 @@ int Value(Option id) {
 bool Ready(Option id) {
     if (!NativeDomainMap::HasDrawable()) return false;
     switch (id) {
+        case Option::SceneDetail: return NativeSceneDetail::Ready();
+        case Option::Anisotropy: return SamplerReady();
         case Option::WideAngle: case Option::HideFog: return CameraOptionReady(id);
         case Option::Distance: return NativeCameraDistance::Ready();
         case Option::ClearCharacter: return true;
@@ -214,7 +222,14 @@ bool Ready(Option id) {
     }
 }
 
+#if defined(GPM_DEVICE_TESTS)
+#include "../Tests/EnhancementChecks.hpp"
+void RunEnhancementChecks(NSString *command,bool world) { Trial::Run(command,world); }
+#endif
 bool SetOption(Option id,int value) {
+#if defined(GPM_DEVICE_TESTS)
+    Trial::Cancel(id);
+#endif
     if (!Mainland73() || !NSThread.isMainThread || !ApplyOption(id,value)) return false;
     NSString *key=Preference(static_cast<size_t>(id));
     if (value) [NSUserDefaults.standardUserDefaults setInteger:value forKey:key];
@@ -228,6 +243,7 @@ void ResetEnhancements() {
 void StartEnhancements() {
     if (!Mainland73()) return;
     NativeCameraDistance::Prepare();
+    NativeSceneDetail::Start();
     for (size_t i=0;i<OptionCount;++i) {
         NSInteger v=[NSUserDefaults.standardUserDefaults integerForKey:Preference(i)];
         if (v>0 && v<=300 && IsValid(static_cast<Option>(i),v)) pending[i]=static_cast<int>(v);
@@ -245,6 +261,7 @@ void StartEnhancements() {
 #endif
         for (size_t i=0;i<OptionCount;++i) if (pending[i]) ApplyOption(static_cast<Option>(i),pending[i]);
         NativePaimonFollow::Tick();
+        NativeSceneDetail::Tick();
     }];
 }
 void BeforeCanvas() {

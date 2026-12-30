@@ -108,9 +108,13 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
         auto items=[NSMutableArray array];
         for (int i=limits[j];i<limits[j+1];++i)
             if (Ready(Option(i)) || Value(Option(i))) [items addObject:@(i)];
-        section(names[j],items,j==2 ? @"派遣和合成只打开游戏页面。确认操作由你完成。" : nil);
+        section(names[j],items,j==1 && !IsWorldCamera(MainCamera()) ? @"广角和雾气设置将在返回大世界后应用。" : j==2 ? @"派遣和合成只打开游戏页面。秘境内可从天赋书、圣遗物等物品来源查看已解锁的秘境位置。" : nil);
     }
     section(@"",@[@(ResetRow)],@"恢复 16 项增强功能的游戏默认值，保留渲染精度和 UID 设置。");
+#if defined(GPM_DEVICE_TESTS)
+    Log(@"panel world=%d fog=%d wide=%d fogValue=%d",IsWorldCamera(MainCamera()),
+        Ready(Option::HideFog),Ready(Option::WideAngle),Value(Option::HideFog));
+#endif
     self.rows=rows; self.headings=headers; self.footers=footers;
     [self.tableView reloadData];
 }
@@ -197,7 +201,8 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
     [self reload];
     if (!ok) {
         Log(@"mobile option failed id=%ld",(long)key);
-        NSString *cause=key==int(Option::ShortTeleport) ? @"传送页面或遮罩暂未就绪，原有传送流程保持不变。" :
+        NSString *cause=key==int(Option::SceneDetail) ? @"请在大世界加载完成后再调整场景细节。若可用内存不足，请尝试较低档位。" :
+            key==int(Option::ShortTeleport) ? @"传送页面或遮罩暂未就绪，原有传送流程保持不变。" :
             @"未能确认游戏页面或渲染状态，已保留原设置。";
         [self alert:@"暂时无法应用" body:cause];
     }

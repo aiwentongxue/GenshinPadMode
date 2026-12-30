@@ -4,12 +4,47 @@
 #include "../Sources/Features/DialoguePulse.hpp"
 #include "../Sources/Features/TeleportTransition.hpp"
 #include "../Sources/ANR/SolverGrid.hpp"
+#include "../Sources/Features/WorldOptions.hpp"
+#include "../Sources/Features/SceneDetailPolicy.hpp"
 #include <cassert>
 #include <string_view>
 
 using namespace PadMode;
 int main() {
     static_assert(OptionCount==16);
+    {
+        FogControl fog;
+        using Change=FogControl::Change;
+        assert(fog.plan(true,18,false)==Change::none);
+        fog.confirmed(true,18,false);
+        assert(fog.plan(true,19,true)==Change::hide);
+        fog.confirmed(true,19,true);
+        assert(fog.plan(false,0,false)==Change::none && fog.needsUpdate(false));
+        assert(fog.plan(false,18,false)==Change::none);
+        assert(fog.plan(false,19,false)==Change::restore);
+        fog.confirmed(false,19,true);
+        assert(!fog.needsUpdate(false));
+        assert(fog.plan(true,19,true)==Change::hide);
+        fog.confirmed(true,19,true);
+        assert(fog.plan(false,19,true)==Change::none);
+        fog.confirmed(false,19,false);
+        assert(!fog.needsUpdate(false));
+    }
+    {
+        using namespace SceneDetailPolicy;
+        static_assert(Admit(Preset::native,0) && Admit(Preset::medium,2*GiB));
+        static_assert(!Admit(Preset::veryHigh,2*GiB) && Admit(Preset::veryHigh,4*GiB));
+        static_assert(Pressure(GiB) && !Pressure(2*GiB));
+        AssetRatios::Fields base{1,1,1,0,1,1,3};
+        AssetRatios asset(base);
+        auto now=asset.Update(base,Preset::high);
+        assert(now[0]==2.2f && now[1]==3 && now[3]==0 && now[6]==1);
+        now[1]=0.75f;
+        now=asset.Update(now,Preset::veryHigh);
+        assert(now[0]==3 && now[1]==4 && now[3]==0);
+        base[1]=0.75f;
+        assert(asset.Update(now,Preset::native)==base);
+    }
     for (size_t i=0; i<OptionCount; ++i) {
         auto id=static_cast<Option>(i);
         assert(IsValid(id,0) && !IsValid(id,-1) && !IsValid(id,301));

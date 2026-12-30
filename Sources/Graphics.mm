@@ -1,3 +1,4 @@
+#import "MetalBindings.hpp"
 #import "Game.hpp"
 #import "RenderTrial.hpp"
 #import "CameraOptions.hpp"
@@ -29,6 +30,7 @@ void GPMOriginalPostProcess(void *camera);
 namespace PadMode {
 #if defined(GPM_DEVICE_TESTS)
 void InstallDeviceRenderGraph(id<MTLDevice> device);
+void RunEnhancementChecks(NSString *command,bool world);
 void RequestDeviceRenderGraph();
 void TrackDeviceRenderPass(id<MTLRenderCommandEncoder> encoder, MTLRenderPassDescriptor *pass);
 #endif
@@ -461,6 +463,7 @@ id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPass
     const bool usingNative = lastNative > 0 && CACurrentMediaTime() - lastNative < 1;
     id spatial = usingNative || !pass ? nil : PrepareSceneSpatial(buffer, pass, sawWorld.load());
     id<MTLRenderCommandEncoder> encoder = originalRenderEncoder(buffer, selector, pass);
+    ObserveSamplerEncoder(encoder);
     if (spatial) AttachSceneSpatial(encoder, spatial);
 #if defined(GPM_DEVICE_TESTS)
     TrackDeviceRenderPass(encoder, pass);
@@ -616,7 +619,9 @@ void RunDeviceChecks(bool world) {
         Log(@"qa cancelled after a manual graphics setting change");
     }
     NSString *command = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nullptr];
-    if (command.length && command.length < 120 && ![command isEqualToString:requestSeen]) {
+    bool newCommand=command.length && command.length<120 && ![command isEqualToString:requestSeen];
+    RunEnhancementChecks(newCommand ? command : nil,world);
+    if (newCommand) {
         requestSeen = command;
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         if (route) {
@@ -858,6 +863,7 @@ void StartGraphics() {
         class_replaceMethod(CAMetalLayer.class, @selector(nextDrawable), (IMP)NextDrawable, method_getTypeEncoding(method));
     }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    ObserveSamplerDevice(device);
     ConfigureANR(device);
     ConfigureFrameMenu();
 #if defined(GPM_DEVICE_TESTS)
