@@ -4,6 +4,7 @@
 #include "../Sources/Features/DialoguePulse.hpp"
 #include "../Sources/Features/TeleportTransition.hpp"
 #include "../Sources/ANR/SolverGrid.hpp"
+#include "../Sources/ANR/PairPacing.hpp"
 #include "../Sources/Features/WorldOptions.hpp"
 #include "../Sources/Features/SceneDetailPolicy.hpp"
 #include "../Sources/Features/ControllerSprites.hpp"
@@ -95,6 +96,18 @@ int main() {
         assert(range.target(1.75f,Preset::veryHigh)==2);
         range.readBack(1.9f);
         assert(range.target(1.9f,Preset::native)==1.75f);
+        assert(range.target(100,Preset::medium)==120);
+        range.readBack(120);
+        assert(range.target(120,Preset::high)==150);
+        range.readBack(150);
+        assert(range.target(150,Preset::veryHigh)==180);
+        range.readBack(180);
+        assert(range.target(180,Preset::native)==100);
+        assert(range.target(80,Preset::high)==80);
+        assert(range.target(150,Preset::medium)==150);
+        assert(range.target(100,Preset::high)==150);
+        range.readBack(100);
+        assert(range.applied==0);
         AssetDiscovery scan;
         assert(scan.NeedsScan({},0));
         scan.DidScan({},1,true);
@@ -172,6 +185,19 @@ int main() {
     assert(!transition.takeShortFade(4.1,.5,1,.5,0));
     assert(!transition.takeMapClose(2,4.13,.5));
     assert(transition.takeMapClose(1,4.15,.5));
+    anr::PairPacing pace;
+    for (int i=0;i<10;++i) assert(pace.duration(1./60,false)==0);
+    assert(pace.duration(.051,false)==0);
+    assert(pace.duration(1./60,false)==0);
+    for (int i=0;i<5;++i) pace.duration(1./30,false);
+    assert(pace.duration(1./30,false)==.0158);
+    assert(pace.duration(1./60,false)==0);
+    for (int i=0;i<5;++i) pace.duration(.050,false);
+    assert(pace.duration(.050,false)==.024);
+    assert(pace.duration(.050,true)==0);
+    assert(pace.duration(.050,false)==0);
+    assert(pace.duration(.1,false)==0 && pace.valid==0);
+    assert(pace.duration(NAN,false)==0 && pace.valid==0);
     static_assert(anr::solverSize({2736,1260})==anr::Extent{784,360});
     static_assert(anr::solverSize({2732,2048})==anr::Extent{911,683});
     static_assert(anr::solverSize({1280,720})==anr::Extent{640,360});

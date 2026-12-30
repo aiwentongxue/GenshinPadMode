@@ -60,6 +60,7 @@ FramePolicy Conditions() {
     FramePolicy p=policy;
     if (p.spatial==Capability::Absent) p.spatialEnabled=Spatial() && SpatialAvailable();
     p.highRefresh=CanRequest120();
+    p.lowPower=NSProcessInfo.processInfo.lowPowerModeEnabled;
     p.model=ANRResourcesReady() && !InterpolationFailed();
     p.scene=SceneSupportsANR();
     if (p.scene && !taaKnown) p.taaEnabled=true;
@@ -256,6 +257,12 @@ void ConfigureFrameMenu() {
     auto defaults=NSUserDefaults.standardUserDefaults;
     starSelected=[defaults boolForKey:@"GPM.ANR"];
     extraSelected=!starSelected && [defaults boolForKey:@"GPM.AddedRate"];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+            captionDirty=true;
+            if (NSProcessInfo.processInfo.lowPowerModeEnabled) Interpolate(false);
+            InvalidateHistory();
+        }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
             Interpolate(false);
@@ -274,7 +281,6 @@ void UpdateFrameConditions(bool world,int gameFPS) {
     if (!Mainland73()) return;
     auto p=Conditions();
     bool run=hooked && starSelected && world && gameFPS==60 && p.offerANR() &&
-        !NSProcessInfo.processInfo.lowPowerModeEnabled &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
     if (run) {
         auto camera=MainCamera();
@@ -292,10 +298,10 @@ NSString *FrameMenuStatus() {
     if (InterpolationFailed()) return @"帧生成已暂停，当前使用游戏原生渲染。";
     if (!p.highRefresh) return @"120* 需要支持 120 Hz 的屏幕。";
     if (!p.model) return @"当前设备或安装包无法运行 ANR 模型。";
+    if (p.lowPower) return @"低电量模式下暂不提供 120*。";
     if (!p.scene) return @"请在游戏中开启 MetalFX 和 TAA，再进入大世界检测画面。";
     if (!p.spatialEnabled || !p.taaEnabled) return @"开启 MetalFX 和 TAA 后，游戏帧率列表会出现 120*。";
     if (!hooked) return @"当前客户端无法添加帧率选项。";
-    if (NSProcessInfo.processInfo.lowPowerModeEnabled) return @"低电量模式下暂停帧生成。";
     if (!starSelected) return @"在游戏的「图像 → 帧率」中选择 120* 可开启 ANR 帧生成。";
     return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";
 }

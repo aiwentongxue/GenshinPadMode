@@ -7,9 +7,10 @@ struct FramePolicy {
     Capability rate = Capability::Unknown, spatial = Capability::Unknown;
     bool highRefresh = false, scaler = false;
     bool taaEnabled = false, spatialEnabled = false, model = false, scene = false;
+    bool lowPower = false;
     bool add120() const { return highRefresh && rate == Capability::Absent; }
     bool offerSpatial() const { return scaler && spatial == Capability::Absent; }
-    bool offerANR() const { return highRefresh && taaEnabled && spatialEnabled && model && scene; }
+    bool offerANR() const { return highRefresh && !lowPower && taaEnabled && spatialEnabled && model && scene; }
 };
 
 // Keep Unity's original indices. Extra choices are presentation only.

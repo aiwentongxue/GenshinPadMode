@@ -138,7 +138,14 @@ struct CameraRange {
             original=current;
             applied=0;
         }
-        if (preset==Preset::native || original>=2) return original;
+        if (preset==Preset::native) return original;
+        // The 1277 iOS world camera reports a baseline of 100.0. Never
+        // interpret an arbitrary cinematic distance as a unit ratio.
+        if (equal(original,100.f)) {
+            constexpr std::array<float,4> percent{100.f,120.f,150.f,180.f};
+            return percent[static_cast<size_t>(preset)];
+        }
+        if (original>=2) return original;
         return std::min(2.f,original*VegetationScale(preset));
     }
     void readBack(float observed) {

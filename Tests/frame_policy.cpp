@@ -36,6 +36,11 @@ int main() {
             assert(menu.read(rates,count,policy));
             assert(menu.normal120==4 && menu.sixty==3 && menu.original==count);
             assert(menu.interpolated == (mask==15 ? 5 : -1));
+            auto saving=policy;
+            saving.lowPower=true;
+            FrameMenu hidden;
+            assert(hidden.read(rates,count,saving) && hidden.interpolated==-1);
+            assert(hidden.normal120==menu.normal120 && hidden.original==menu.original);
             for(int i=0;i<count;++i) assert(menu.nativeIndex(i)==i);
             if(!nativeRate) assert(menu.nativeIndex(4)==3);
             assert(menu.nativeIndex(5)==(mask==15?3:-1));

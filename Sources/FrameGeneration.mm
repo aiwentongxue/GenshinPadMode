@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <os/proc.h>
 #include "ANR/SolverGrid.hpp"
+#include "ANR/PairPacing.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -160,6 +161,7 @@ struct Frame {
     Slot *slot;
     Seq n, stamp;
     double begin;
+    double holdMidpoint=0;
     bool inPlace = false;
     Frame(Slot *s, Seq i, double t) : slot(s), n(i), stamp(epoch), begin(t) {}
     ~Frame() { slot->busy = false; }
@@ -176,7 +178,11 @@ static void dispatchGrid(id<MTLComputeCommandEncoder> e, PSO pipeline, std::init
 }
 
 
+#if defined(GPM_DEVICE_TESTS)
+#include "../Tests/FrameResponse.inc"
+#endif
 static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex middle) {
+    static anr::PairPacing pace; // serialized by generationLock
     static Seq previous = 0, generation = 0;
     static double previousTime = 0;
     auto &s = *packet->slot;
@@ -204,6 +210,7 @@ static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex midd
     f.aspectRatio = float(s.output.width) / s.output.height;
     double dt = packet->begin - previousTime;
     f.reset = generation != packet->stamp || packet->n != previous + 1 || dt > .065 || dt <= 0;
+    packet->holdMidpoint=pace.duration(dt,f.reset);
     f.deltaTime = f.reset ? 1.f / 60 : float(dt);
     const int result = fsr4_anr_encode_frame(&f);
     if (result != 1 && result != 2) {
@@ -224,6 +231,9 @@ static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex midd
         }
         dispatchGrid(compose, packet->inPlace ? directReconstructPSO : reconstructPSO,
                      {prediction, scene, s.real, middle, s.color, s.mv}, s.output);
+#if defined(GPM_DEVICE_TESTS)
+        MeasureResponse(b,s.real,middle,packet);
+#endif
     }
     if (result != 1)
         return false;
@@ -313,7 +323,10 @@ static void publishReal(const Packet &packet, CB b) {
       if (keep->valid() && done.status != MTLCommandBufferStatusCompleted)
           fault("real GPU");
     }];
-    [b presentDrawable:d];
+    if (packet->holdMidpoint>0)
+        [b presentDrawable:d afterMinimumDuration:packet->holdMidpoint];
+    else
+        [b presentDrawable:d];
     [b commit];
     publishing = false;
 }
@@ -502,6 +515,9 @@ static void initPipelines(Layer layer) {
         return function ? [device newComputePipelineStateWithFunction:function error:nil] : nil;
     };
     reducePSO=pipeline(@"reduceScene");
+#if defined(GPM_DEVICE_TESTS)
+    responsePSO=pipeline(@"measureResponse");
+#endif
     reconstructPSO=pipeline(@"reconstructMidpoint");
     if (!reducePSO || !reconstructPSO) { fault("composition unavailable"); return; }
     if (device.readWriteTextureSupport==MTLReadWriteTextureTier2) {

@@ -15,6 +15,8 @@ python3 "$root/Scripts/layouts.py" "$stage/GameLayouts.hpp" \
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 vendor="$root/ThirdParty/OmniScaleANR"
 provider=(-I "$vendor" -I "$root/Sources")
+lightFlags=()
+if [[ "${GPM_DEVICE_TESTS:-0}" == 1 ]]; then lightFlags+=(-DGPM_DEVICE_TESTS=1); fi
 if [[ -n "${GPM_ANR_MODEL:-}" ]]; then
     python3 -IB "$root/Scripts/stage-anr.py" "$GPM_ANR_MODEL" "$framework/ANR/runtime"
     provider+=(-DGPM_ANR=1)
@@ -29,7 +31,7 @@ if [[ -n "${GPM_ANR_MODEL:-}" ]]; then
         -c "$vendor/anr_helpers.metal" -o "$stage/anr.air"
     xcrun --sdk iphoneos metallib "$stage/anr.air" -o "$framework/ANR/anr_helpers_ui_v2.metallib"
     xcrun --sdk iphoneos metal -target air64-apple-ios26.0 -std=metal3.1 -O2 \
-        -c "$root/Sources/ANR/Compose.metal" -o "$stage/compose.air"
+        "${lightFlags[@]}" -c "$root/Sources/ANR/Compose.metal" -o "$stage/compose.air"
     xcrun --sdk iphoneos metallib "$stage/compose.air" -o "$framework/ANR/Compose.metallib"
     cp "$vendor/NOTICE.md" "$framework/ANR/NOTICE.md"
 fi
@@ -37,8 +39,6 @@ light="$root/Sources/Lighting"
 xcrun --sdk iphoneos metal -target air64-apple-ios16.0 -std=metal3.0 -O2 \
     -c "$light/SceneLighting.metal" -o "$stage/world.air"
 xcrun --sdk iphoneos metallib "$stage/world.air" -o "$framework/World.metallib"
-lightFlags=()
-if [[ "${GPM_DEVICE_TESTS:-0}" == 1 ]]; then lightFlags+=(-DGPM_DEVICE_TESTS=1); fi
 for source in "$light"/{FrameContext,SceneLighting,SubsurfaceMaterials}.m; do
     object="$stage/${source:t:r}.o"
     xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$sdk" \

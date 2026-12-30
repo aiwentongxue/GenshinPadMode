@@ -169,6 +169,7 @@ kernel void reconstructDirect(texture2d<half> prediction [[texture(0)]],
 }
 
 
+#if defined(GPM_DEVICE_TESTS)
 // Opt-in measurement. Only three sums leave the GPU. Keep the previous
 // real frame's sampled luma private and overwrite it on every invocation.
 inline uchar intensity(half3 rgb) {
@@ -189,3 +190,4 @@ kernel void measureResponse(texture2d<half, access::read> real [[texture(0)]],
             atomic_fetch_add_explicit(&sums[i], delta[i], memory_order_relaxed);
     }
 }
+#endif

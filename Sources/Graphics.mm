@@ -646,7 +646,12 @@ void RunDeviceChecks(bool world) {
     RunEnhancementChecks(newCommand ? command : nil,world);
     if (newCommand) {
         requestSeen = command;
-        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        // The host verifies the copied file after writing it. Deleting it
+        // synchronously can make a successful transfer appear to fail.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            NSString *current=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+            if ([current isEqualToString:command]) [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        });
         if (route) {
             restoreChoices();
             ReportGPUStage("replaced");
