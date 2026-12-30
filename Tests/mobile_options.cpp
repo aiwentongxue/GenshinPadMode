@@ -189,6 +189,13 @@ int main() {
     for (int i=0;i<10;++i) assert(pace.duration(1./60,false)==0);
     assert(pace.duration(.051,false)==0);
     assert(pace.duration(1./60,false)==0);
+    for (int i=0;i<5;++i) pace.duration(1./45,false);
+    double half=pace.duration(1./45,false);
+    assert(half>.010 && half<1./90);
+    assert(pace.duration(1./60,false)==0);
+    assert(pace.duration(1./50,false)<=.010);
+    assert(pace.duration(.061,false)<.013);
+    assert(pace.duration(1./45,true)==0);
     for (int i=0;i<5;++i) pace.duration(1./30,false);
     assert(pace.duration(1./30,false)==.0158);
     assert(pace.duration(1./60,false)==0);

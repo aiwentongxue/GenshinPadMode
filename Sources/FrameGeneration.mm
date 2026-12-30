@@ -92,6 +92,7 @@ static std::atomic<Seq> seq, epoch{1};
 static std::atomic<bool> requested, initialized, failed, visible, verified;
 #if defined(GPM_DEVICE_TESTS)
 static std::atomic<Seq> attempts, accepted, missed, shownReal, shownMid, dropped, paired;
+static std::atomic<Seq> runID, incomplete, noScene;
 #endif
 static std::mutex generationLock;
 struct Planes { float nearZ,farZ; };
@@ -255,7 +256,43 @@ static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex midd
 }
 
 #if defined(GPM_DEVICE_TESTS)
+// Count every presented game drawable, including unmodified native frames
+// and history primes. A short scene miss must not erase a slow interval.
+static void trackOutput(Draw d,bool second) {
+    const auto run=runID.load();
+    [d addPresentedHandler:^(id<MTLDrawable> x) {
+        static std::mutex lock;
+        static Seq session;
+        static double start,last;
+        static unsigned count,real,late,zero,unordered;
+        static std::array<double,1024> gaps;
+        std::lock_guard guard(lock);
+        if (run!=runID.load()) return;
+        if (run!=session) {
+            session=run;
+            start=last=0;
+            count=real=late=zero=unordered=0;
+        }
+        const double t=x.presentedTime;
+        if (t<=0) { ++zero; return; }
+        if (t<=last) { ++unordered; return; }
+        if (!start) { last=start=t; return; }
+        double gap=1000*(t-last);
+        gaps[count++]=gap;
+        real+=second;
+        late+=gap>17.;
+        last=t;
+        if (t-start<5 && count<gaps.size()) return;
+        std::sort(gaps.begin(),gaps.begin()+count);
+        Log(@"ANR output fps=%.2f base=%u second=%u seconds=%.3f p50_ms=%.3f p95_ms=%.3f max_ms=%.3f long=%u zero=%u unordered=%u thermal=%ld",
+            count/(t-start),count-real,real,t-start,gaps[count/2],gaps[count*95/100],gaps[count-1],
+            late,zero,unordered,(long)NSProcessInfo.processInfo.thermalState);
+        start=t;
+        count=real=late=zero=unordered=0;
+    }];
+}
 static void track(Draw d, Seq n, Seq stamp, char phase) {
+    if (phase=='R') trackOutput(d,true);
     [d addPresentedHandler:^(id<MTLDrawable> x) {
         const double t=x.presentedTime;
         if (t<=0) ++dropped;
@@ -356,7 +393,12 @@ static bool onPresent(CB b,Draw d,double step) {
     const Seq n=number.unsignedLongLongValue;
     GPMFrameInputs *inputs=objc_getAssociatedObject(b,&inputsKey);
     const double ts=inputs.begin;
-    if (!inputs || inputs->pair) return false;
+    if (!inputs || inputs->pair) {
+#if defined(GPM_DEVICE_TESTS)
+        if (!inputs && ++noScene%120==1) Log(@"ANR missing scene frame=%llu",n);
+#endif
+        return false;
+    }
 #if defined(GPM_DEVICE_TESTS)
     ++attempts;
 #endif
@@ -367,10 +409,13 @@ static bool onPresent(CB b,Draw d,double step) {
     if (!valid) {
         if (visible)
             reset("no complete scene");
-        if (n % 600 == 0)
-            Log(@"ANR incomplete n=%llu geometry=%d velocity=%d taa=%d spatial=%d clean=%d fb=%d step=%.6f", n, inputs != nil,
-                 inputs.velocity != nil, inputs.taa, inputs.spatial, inputs.clean != nil,
-                 d.texture.framebufferOnly, step);
+#if defined(GPM_DEVICE_TESTS)
+        Seq bad=++incomplete;
+        if (bad<=12 || bad%120==0)
+            Log(@"ANR incomplete n=%llu total=%llu geometry=%d velocity=%d taa=%d spatial=%d clean=%d fb=%d step=%.6f match=%d near=%d",
+                 n,bad,inputs.geometryDepth!=nil,inputs.velocity!=nil,inputs.taa,inputs.spatial,inputs.clean!=nil,
+                 d.texture.framebufferOnly,step,matches(inputs.velocity,inputs.z),anr::nearSize(extent(inputs.clean),extent(d.texture)));
+#endif
         return false;
     }
     std::unique_lock lock(generationLock, std::try_to_lock);
@@ -544,6 +589,9 @@ FrameCounts DisplayCounts() {
 #endif
 void Interpolate(bool value) {
     if (requested.exchange(value)!=value) {
+#if defined(GPM_DEVICE_TESTS)
+        ++runID;
+#endif
         DisplayCadence(value);
         reset(value ? "enabled" : "inactive");
     }
@@ -578,8 +626,12 @@ void PrepareInterpolation(Layer layer) {
     }
 }
 void MarkInterpolationDrawable(Draw d) {
-    if (!publishing && active() && d)
+    if (!publishing && active() && d) {
         objc_setAssociatedObject(d.texture,&screenKey,@(++seq),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+#if defined(GPM_DEVICE_TESTS)
+        trackOutput(d,false);
+#endif
+    }
 }
 RP InterpolationPass(CB b,RP pass,bool world) {
     if (!world || !pass || !Mainland73() || !ANRResourcesReady() || failed) return pass;
@@ -603,13 +655,18 @@ RP InterpolationPass(CB b,RP pass,bool world) {
             (unsigned long)second.pixelFormat,geometry);
     }
 #endif
-    if ((geometry || lighting) && z.pixelFormat==MTLPixelFormatDepth32Float && readable(z) &&
+    GPMFrameInputs *inputs=objc_getAssociatedObject(b,&inputsKey);
+    // Another lighting pass for the same camera can follow motion vectors
+    // before the TAA resolve. Keep those vectors only on this same command
+    // buffer, depth attachment and still-unresolved scene. A new geometry
+    // pass always starts a new capture.
+    bool sameScene=lighting && inputs && z==inputs.geometryDepth && !inputs.taa && !inputs.spatial;
+    if ((geometry || (lighting && !sameScene)) && z.pixelFormat==MTLPixelFormatDepth32Float && readable(z) &&
         matches(c,z) && (lighting || [z.label hasPrefix:@"InnerTarget of MainCamera"])) {
-        auto inputs=[GPMFrameInputs new];
+        inputs=[GPMFrameInputs new];
         inputs.begin=now(); inputs.geometryDepth=z;
         objc_setAssociatedObject(b,&inputsKey,inputs,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    GPMFrameInputs *inputs=objc_getAssociatedObject(b,&inputsKey);
     if (!inputs) return pass;
     if (z && z==inputs.geometryDepth && matches(c,z) && pass.depthAttachment.loadAction==MTLLoadActionLoad &&
         (format==MTLPixelFormatRG11B10Float || format==MTLPixelFormatRGB10A2Unorm)) {

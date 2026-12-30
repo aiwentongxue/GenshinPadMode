@@ -2,6 +2,7 @@
 #import "../Tests/WorldSamples.hpp"
 #endif
 #import "Lighting.hpp"
+#import "FrameGeneration.hpp"
 #include <vector>
 #import "MobileBindings.hpp"
 #import "Options.hpp"
@@ -291,6 +292,7 @@ void StartEnhancements() {
 }
 void BeforeCanvas() {
     if (!Mainland73()) return;
+    RefreshFrameCaptionBeforeCanvas();
     NativeTeleport::BeforeCanvas();
     NativeSubsurfaceMaterials::BeforeCanvas();
 }

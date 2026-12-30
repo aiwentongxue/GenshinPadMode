@@ -23,6 +23,7 @@ MTLRenderPassDescriptor *InterpolationPass(id<MTLCommandBuffer> buffer,MTLRender
 FramePreview PreviewFrameMenu(void *dropdown,bool opening);
 bool ANRChosen();
 void ConfigureFrameMenu();
+void RefreshFrameCaptionBeforeCanvas();
 NSString *FrameMenuStatus();
 void UpdateFrameConditions(bool world,int gameFPS);
 } // namespace PadMode

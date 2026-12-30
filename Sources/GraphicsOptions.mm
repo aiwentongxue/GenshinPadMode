@@ -48,7 +48,7 @@ using SelectFn=void (*)(void *,void *,void *);
 static thread_local void *choosing;
 static thread_local bool modifying;
 bool hooked, checked, taaKnown, spatialKnown, starSelected, extraSelected;
-bool captionDirty;
+bool captionDirty, canvasPending, scanning;
 static void *refreshMethod;
 struct Scoped {
     bool &value;
@@ -162,6 +162,10 @@ bool Inspect(void *dropdown,Row row) {
 
 void Refresh(void *dropdown,void *method) {
     auto original=Native<RefreshFn>(GameHook::RefreshFPS);
+    // The settings page can call RefreshShownValue before attaching its row
+    // listener. Reacquire the completed live row just before Unity draws it.
+    if (!modifying && !scanning && NSThread.isMainThread && (starSelected || extraSelected) &&
+        HasType(dropdown,"MonoDropdownExtention")) canvasPending=true;
     if (modifying || Identify(dropdown)!=Row::FPS) {
         original(dropdown,method);
         return;
@@ -190,6 +194,7 @@ void SetFPS(void *dropdown,int value,void *method) {
     bool accepted=Integer(Property(dropdown,"get_value"))==native;
     starSelected=accepted && star && Conditions().offerANR();
     extraSelected=accepted && extra && Conditions().add120();
+    captionDirty=canvasPending=true;
     [NSUserDefaults.standardUserDefaults setBool:starSelected forKey:@"GPM.ANR"];
     [NSUserDefaults.standardUserDefaults setBool:extraSelected forKey:@"GPM.AddedRate"];
     Log(@"fps menu selected=%d game_index=%d accepted=%d ANR=%d extra=%d",value,native,accepted,starSelected,extraSelected);
@@ -306,18 +311,49 @@ NSString *FrameMenuStatus() {
     return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";
 }
 
-void UpdateGraphicsOptions() {
-    if (!NSThread.isMainThread) return;
-    Install();
-    if (spatialObserved.load()) policy.spatial = Capability::Native;
-    if (policy.spatial==Capability::Native && Spatial()) SetSpatial(false);
-    if (extraSelected && policy.rate==Capability::Absent && CanRequest120() && FrameRate()==0)
-        dispatch_async(dispatch_get_main_queue(),^{ if (extraSelected && Conditions().add120()) SetFrameRate(120); });
+namespace {
+void SyncCaption(void *dropdown,bool beforeCanvas) {
+    if (!hooked || !dropdown || choosing || Bool(dropdown,"get_isDestroying")) return;
+    const bool open=Bool(dropdown,"HasDropdownList");
+    FrameMenu menu;
+    if (!Menu(dropdown,menu,!open)) return;
+    int native=Read<int>(dropdown,256);
+    int index=menu.closedIndex(native,starSelected,extraSelected,open);
+    if (index<0) return;
+    void *list=Property(dropdown,"get_options");
+    if (index>=Count(list)) return;
+    NSString *expected=Text(Property(Item(list,index),"get_text"));
+    if (!expected.length) return;
+    auto caption=Property(dropdown,"get_captionText");
+    NSString *actual=Text(Property(caption,"get_text"));
+    bool repair=actual ? ![actual isEqualToString:expected] : (captionDirty || beforeCanvas || index!=native);
+    const bool report=captionDirty || repair || beforeCanvas;
+    captionDirty=false;
+    if (repair) {
+        FramePreview preview(reinterpret_cast<int *>(static_cast<char *>(dropdown)+256),index);
+        Native<RefreshFn>(GameHook::RefreshFPS)(dropdown,refreshMethod);
+    }
+#if defined(GPM_DEVICE_TESTS)
+    if (report) {
+        NSString *after=Text(Property(Property(dropdown,"get_captionText"),"get_text"));
+        Log(@"fps caption native=%d shown=%d canvas=%d read=%d repaired=%d matches=%d restored=%d",
+            native,index,beforeCanvas,actual!=nil,repair,[after isEqualToString:expected],Read<int>(dropdown,256)==native);
+    }
+#else
+    (void)report;
+#endif
+}
+void InspectVisiblePage(bool beforeCanvas) {
+    if (scanning || modifying) return;
+    Scoped guard(scanning);
     void *tab = FindObject("TabGraphics");
-    if (!tab || !Bool(tab,"get_activeInHierarchy")) return;
+    if (!tab || !Bool(tab,"get_activeInHierarchy")) {
+        captionDirty=true;
+        return;
+    }
     static void *componentType, *children;
     if (!componentType) componentType = ManagedTypeObject(FindClass("Assembly-CSharp.dll","MoleMole","MonoDropdownExtention"));
-    if (!children) children = FindMethod(Type(tab),"GetComponentsInChildren",2);
+    if (!children) children = TypedMethod(Type(tab),"GetComponentsInChildren","Component[]",{"Type","Boolean"});
     if (!children || !componentType) return;
     bool inactive = false;
     void *args[] = {componentType,&inactive};
@@ -335,12 +371,9 @@ void UpdateGraphicsOptions() {
         taa |= row == Row::TAA;
         spatial |= row == Row::Spatial;
     }
-    static void *previousControl;
-    if (hooked && frameControl && (captionDirty || previousControl!=frameControl)) {
-        captionDirty=false;
-        previousControl=frameControl;
-        Refresh(frameControl,refreshMethod);
-    }
+    // Inspect TAA and Spatial first, even when they follow FPS in the list.
+    SyncCaption(frameControl,beforeCanvas);
+    if (beforeCanvas) return;
     // A partial page (for example the pre-download menu) cannot prove absence.
     static int fullPages;
     fullPages = fps && taa && !spatial && count >= 6 ? fullPages + 1 : 0;
@@ -349,5 +382,20 @@ void UpdateGraphicsOptions() {
         Log(@"complete graphics page lacks MetalFX");
         if ([NSUserDefaults.standardUserDefaults boolForKey:@"GPM.Spatial"] && SpatialAvailable()) SetSpatial(true);
     }
+}
+} // namespace
+void RefreshFrameCaptionBeforeCanvas() {
+    if (!NSThread.isMainThread || !canvasPending || scanning || modifying || choosing) return;
+    canvasPending=false;
+    InspectVisiblePage(true);
+}
+void UpdateGraphicsOptions() {
+    if (!NSThread.isMainThread) return;
+    Install();
+    if (spatialObserved.load()) policy.spatial = Capability::Native;
+    if (policy.spatial==Capability::Native && Spatial()) SetSpatial(false);
+    if (extraSelected && policy.rate==Capability::Absent && CanRequest120() && FrameRate()==0)
+        dispatch_async(dispatch_get_main_queue(),^{ if (extraSelected && Conditions().add120()) SetFrameRate(120); });
+    InspectVisiblePage(false);
 }
 } // namespace PadMode

@@ -37,6 +37,12 @@ struct FrameMenu {
         if (extra && normal120>=original) return normal120;
         return native;
     }
+    // A recycled row can have a correct selection but a stale native caption.
+    // Never refresh the closed row while Unity is building or using its list.
+    int closedIndex(int native,bool star,bool extra,bool open) const {
+        if (open || native<0 || native>=original) return -1;
+        return shownIndex(native,star,extra);
+    }
     int nativeIndex(int selected) const {
         if (selected < 0) return -1;
         if (selected < original) return selected;

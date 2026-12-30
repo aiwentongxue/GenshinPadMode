@@ -20,13 +20,17 @@ struct PairPacing {
         intervals[next]=elapsed;
         next=(next+1)%intervals.size();
         if (valid<intervals.size()) ++valid;
-        if (valid<intervals.size() || elapsed<.029) return 0;
+        if (valid<intervals.size() || elapsed<.020) return 0;
         auto recent=intervals;
         std::sort(recent.begin(),recent.end());
         // Leave scheduling margin before the next display boundary. Do
         // not use a long wait when the incoming frame rate has recovered.
         if (recent[2]>=.048 && elapsed>=.046) return .024;
-        if (recent[2]>=.031) return .0158;
+        if (recent[2]>=.031 && elapsed>=.029) return .0158;
+        // At ~40-48 input fps, the iPhone often shows the midpoint for
+        // 8 ms and the real frame for 13-21 ms. Request just under half
+        // the sustained input interval. Never hold on a fast recovery.
+        if (recent[2]>=.0205) return std::min({elapsed,recent[2],.026})*.46;
         return 0;
     }
 };
