@@ -67,6 +67,42 @@ int main() {
         assert(heat.paused && heat.recoverySeconds()==8);
         assert(!window(60,false,true,false) && !heat.paused);
     }
+    {
+        // Match RefreshGraphics' 350 ms timer. In the non-diagnostic build,
+        // the drawable handler counts originals only while requested.
+        anr::ThermalPacing pacing;
+        bool observe=false;
+        double time=0, originals=0;
+        auto sample=[&](double rate,int heat,bool world=true) {
+            time+=.35;
+            if (observe) originals+=rate*.35;
+            observe=pacing.update(true,world,heat,time,uint64_t(originals));
+        };
+        for (int i=0;i<60;++i) sample(60,1);
+        assert(!pacing.paused && observe);
+        for (int i=0;i<21;++i) sample(34,1);
+        assert(pacing.paused && pacing.recoverySeconds()==8);
+        for (int i=0;i<36;++i) sample(60,2);
+        assert(pacing.paused && !observe);
+        for (int i=0;i<19;++i) sample(60,1);
+        assert(pacing.paused && observe);
+        sample(60,1,false);
+        time+=150;
+        for (int i=0;i<23;++i) sample(60,1);
+        assert(pacing.paused && observe);
+        for (int i=0;i<4;++i) sample(60,1);
+        assert(!pacing.paused);
+        for (int i=0;i<21;++i) sample(34,1);
+        assert(pacing.paused && pacing.recoverySeconds()==30);
+        for (int i=0;i<70;++i) sample(60,1);
+        assert(pacing.paused);
+        for (int i=0;i<25;++i) sample(60,1);
+        assert(!pacing.paused);
+        for (int i=0;i<21;++i) sample(34,1);
+        assert(pacing.paused && pacing.recoverySeconds()==60);
+        assert(!pacing.update(false,true,1,time,uint64_t(originals)));
+        assert(!pacing.paused && pacing.recoverySeconds()==8 && pacing.relapses==0);
+    }
     FramePolicy policy{};
     {
         constexpr int rates[]{30,60,120};
