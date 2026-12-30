@@ -17,8 +17,13 @@ vendor="$root/ThirdParty/OmniScaleANR"
 provider=(-I "$vendor" -I "$root/Sources")
 lightFlags=()
 if [[ "${GPM_DEVICE_TESTS:-0}" == 1 ]]; then lightFlags+=(-DGPM_DEVICE_TESTS=1); fi
-if [[ -n "${GPM_ANR_MODEL:-}" ]]; then
-    python3 -IB "$root/Scripts/stage-anr.py" "$GPM_ANR_MODEL" "$framework/ANR/runtime"
+if [[ -n "${GPM_ANR_MODEL:-}" || "${GPM_ANR_HOST_ONLY:-0}" == 1 ]]; then
+    if [[ "${GPM_ANR_HOST_ONLY:-0}" == 1 ]]; then
+        [[ -z "${GPM_ANR_MODEL:-}" ]] || { echo 'Choose either GPM_ANR_HOST_ONLY or GPM_ANR_MODEL.' >&2; exit 1; }
+        mkdir "$framework/ANR"
+    else
+        python3 -IB "$root/Scripts/stage-anr.py" "$GPM_ANR_MODEL" "$framework/ANR/runtime"
+    fi
     provider+=(-DGPM_ANR=1)
     for source in "$vendor"/{anr_live,anr_runtime}.mm; do
         object="$stage/${source:t:r}.o"

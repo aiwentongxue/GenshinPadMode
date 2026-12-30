@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Compile the local FG-V.B20 add-on with the pinned OmniScale tools for iOS."""
+"""Prepare a local FG-V.B20 runtime or add it to a copy of the release Framework."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
+import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,8 @@ SOURCES = {
     "prepare.py": "2aa01465481309d062eca207d91c460b8d4a4979396bedfcf237717343a8b91c",
 }
 ADDON = "750885d982b0e58e815004da698999f3b85f20c84a28c33cc15ae54e555f70ae"
+REVISION = "c7c59cba9e4719bd22601ed878ebd643afd8042b"
+ADDON_NAME = "anr-fg-V.B20-addon.zip"
 
 
 def checked(path, expected):
@@ -24,6 +28,41 @@ def checked(path, expected):
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"Unexpected content for {path.name}")
     return data
+
+
+def download_inputs(folder):
+    # Only the explicit --download mode contacts GitHub. Verify all inputs
+    # again in compile_runtime before running any tool from the download.
+    def fetch(url, name, digest):
+        path = folder / name
+        subprocess.run([
+            "/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error", "--location",
+            "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "8388608",
+            "--connect-timeout", "15", "--max-time", "180", "--retry", "2",
+            "--header", "Accept: application/vnd.github.raw+json", "--output", str(path), url
+        ], check=True)
+        checked(path, digest)
+
+    for name, digest in SOURCES.items():
+        fetch(f"https://api.github.com/repos/mfxswitch/omniscale/contents/tools/anr/{name}?ref={REVISION}",
+              name, digest)
+    fetch(f"https://github.com/apex-compute/ANR/releases/download/FG-V.B20/{ADDON_NAME}",
+          ADDON_NAME, ADDON)
+
+
+def validate_host(host):
+    required = ("Info.plist", "GenshinPadMode", "World.metallib", "ANR/Compose.metallib",
+                "ANR/anr_helpers_ui_v2.metallib")
+    if (host.name != "GenshinPadMode.framework" or not all((host / name).is_file() for name in required)
+            or any(p.is_symlink() for p in host.rglob("*")) or (host / "ANR/runtime").exists()
+            or (host / "_CodeSignature").exists()):
+        raise ValueError("Use the original unsigned Framework from this release without a runtime.")
+    info = plistlib.loads((host / "Info.plist").read_bytes())
+    source = Path(__file__).resolve().parents[1] / "Sources/Framework-Info.plist"
+    expected = plistlib.loads(source.read_bytes())
+    if any(info.get(key) != expected[key] for key in ("CFBundleIdentifier", "CFBundleVersion",
+                                                      "CFBundleShortVersionString")):
+        raise ValueError("Use the Framework and source from the same release.")
 
 
 def compile_runtime(tool_folder, addon, output):
@@ -50,9 +89,55 @@ def compile_runtime(tool_folder, addon, output):
         checked(output / name, info["sha256"])
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("tools", "addon", "output"):
-        parser.add_argument("--" + option, type=Path, required=True)
+    parser.add_argument("--download", action="store_true", help="Fetch the pinned inputs from GitHub.")
+    parser.add_argument("--tools", type=Path, help="Local OmniScale tools/anr directory.")
+    parser.add_argument("--addon", type=Path, help="Local FG-V.B20 add-on ZIP.")
+    parser.add_argument("--framework", type=Path, help="Make a new copy of this release Framework with ANR.")
+    parser.add_argument("--output", type=Path, required=True, help="New directory, which must not exist.")
     args = parser.parse_args()
-    compile_runtime(args.tools.resolve(), args.addon.resolve(), args.output.resolve())
+    if args.download:
+        if args.tools or args.addon:
+            parser.error("Choose --download or local --tools and --addon.")
+    elif not (args.tools and args.addon):
+        parser.error("Provide --tools and --addon, or use --download.")
+    output = args.output.resolve()
+    if args.output.is_symlink() or output.exists():
+        parser.error("Choose a fresh output folder.")
+    host = args.framework.resolve() if args.framework else None
+    if host:
+        validate_host(host)
+        if host in output.parents:
+            parser.error("Choose an output folder outside the original Framework.")
+    if not shutil.which("spirv-cross"):
+        parser.error("Install spirv-cross and make it available on PATH.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".gpm-anr-") as name:
+        work = Path(name)
+        if args.download:
+            download_inputs(work)
+            tools, addon = work, work / ADDON_NAME
+        else:
+            tools, addon = args.tools.resolve(), args.addon.resolve()
+        runtime = work / "runtime"
+        compile_runtime(tools, addon, runtime)
+        result = work / "result"
+        destination = result
+        if host:
+            framework = result / host.name
+            shutil.copytree(host, framework)
+            destination = framework / "ANR/runtime"
+        subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("stage-anr.py")),
+                        str(runtime), str(destination)], check=True)
+        if output.exists() or output.is_symlink():
+            raise ValueError("Output appeared during preparation. Choose another folder.")
+        result.rename(output)
+    print(output / host.name if host else output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error)) from None

@@ -5,9 +5,11 @@ commit c7c59cba9e4719bd22601ed878ebd643afd8042b. They are the five files
 in src/anr and src/common/fsr4_fg_settings.h. Each identifies the MIT license
 with SPDX. This integration uses the Metal host at a fixed multiplier of two.
 
-The separately converted FG-V.B20 model, weights and Metal programs are external
-build inputs supplied by the developer via ANR_MODEL. Their provenance and permissions are separate
-from the source license below. This build is for local testing only.
+The FG-V.B20 model, weights and converted Metal programs are external inputs
+for local testing. They are not part of the distributed Framework or source
+archive. Their provenance and permissions are separate from the MIT license
+below. Use Scripts/prepare-anr.py to prepare a local copy or set GPM_ANR_MODEL
+when building from source.
 
 ## MIT License
 
