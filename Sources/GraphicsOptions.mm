@@ -2,13 +2,16 @@
 #import "ANRProvider.hpp"
 #import "FrameGeneration.hpp"
 #import "FramePolicy.hpp"
+#include "ANR/ThermalPacing.hpp"
 #include <atomic>
 
 namespace PadMode {
+NSNotificationName const FrameStatusChanged=@"GPM.FrameStatusChanged";
 namespace {
 using namespace UI;
 enum class Row { Other = 0, FPS = 1, TAA = 8, Spatial = 20 };
 FramePolicy policy;
+anr::ThermalPacing thermalPacing;
 std::atomic<bool> spatialObserved;
 
 Row Identify(void *dropdown) {
@@ -194,6 +197,7 @@ void SetFPS(void *dropdown,int value,void *method) {
     bool accepted=Integer(Property(dropdown,"get_value"))==native;
     starSelected=accepted && star && Conditions().offerANR();
     extraSelected=accepted && extra && Conditions().add120();
+    if (!starSelected) thermalPacing={};
     captionDirty=canvasPending=true;
     [NSUserDefaults.standardUserDefaults setBool:starSelected forKey:@"GPM.ANR"];
     [NSUserDefaults.standardUserDefaults setBool:extraSelected forKey:@"GPM.AddedRate"];
@@ -271,6 +275,7 @@ void ConfigureFrameMenu() {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
             Interpolate(false);
+            thermalPacing.interrupt();
             InvalidateHistory();
         }];
 }
@@ -282,11 +287,16 @@ void ObserveGraphicsRow(void *dropdown) {
     }
     Inspect(dropdown,row);
 }
-void UpdateFrameConditions(bool world,int gameFPS) {
-    if (!Mainland73()) return;
+bool UpdateFrameConditions(bool world,int gameFPS,uint64_t nativePresentations) {
+    if (!Mainland73()) return false;
     auto p=Conditions();
-    bool run=hooked && starSelected && world && gameFPS==60 && p.offerANR() &&
+    const bool eligible=hooked && starSelected && world && gameFPS==60 && p.offerANR() &&
         UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    bool wasPaused=thermalPacing.paused;
+    const auto heat=NSProcessInfo.processInfo.thermalState;
+    const bool measure=thermalPacing.update(starSelected,eligible,heat>=NSProcessInfoThermalStateSerious,
+        CACurrentMediaTime(),nativePresentations);
+    const bool run=eligible && !thermalPacing.paused;
     if (run) {
         auto camera=MainCamera();
         auto clip=[camera](const char *key) {
@@ -296,6 +306,17 @@ void UpdateFrameConditions(bool world,int gameFPS) {
         CalibrateClip(clip("get_nearClipPlane"),clip("get_farClipPlane"));
     }
     Interpolate(run);
+    if (wasPaused!=thermalPacing.paused)
+        Log(@"ANR thermal paused=%d base=%.2f thermal=%ld selected=%d",thermalPacing.paused,thermalPacing.fps,(long)heat,starSelected);
+    static NSString *lastStatus;
+    if (starSelected || lastStatus) {
+        NSString *status=starSelected ? FrameMenuStatus() : nil;
+        if (lastStatus!=status && ![lastStatus isEqualToString:status]) {
+            lastStatus=status;
+            [NSNotificationCenter.defaultCenter postNotificationName:FrameStatusChanged object:nil];
+        }
+    }
+    return measure;
 }
 NSString *FrameMenuStatus() {
     FramePolicy p=Conditions();
@@ -308,6 +329,11 @@ NSString *FrameMenuStatus() {
     if (!p.spatialEnabled || !p.taaEnabled) return @"开启 MetalFX 和 TAA 后，游戏帧率列表会出现 120*。";
     if (!hooked) return @"当前客户端无法添加帧率选项。";
     if (!starSelected) return @"在游戏的「图像 → 帧率」中选择 120* 可开启 ANR 帧生成。";
+    if (thermalPacing.paused) {
+        if (NSProcessInfo.processInfo.thermalState>=NSProcessInfoThermalStateSerious)
+            return @"120* 已选中。设备发热且原帧率下降，已暂停插帧。降温并稳定后自动恢复。";
+        return @"120* 已选中。设备已降温，原帧率稳定后会自动恢复插帧。";
+    }
     return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";
 }
 

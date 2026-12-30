@@ -1,8 +1,43 @@
 #include "../Sources/FramePolicy.hpp"
+#include "../Sources/ANR/ThermalPacing.hpp"
 #include <cassert>
 using namespace PadMode;
 
 int main() {
+    {
+        anr::ThermalPacing heat;
+        double now=0;
+        uint64_t count=0;
+        auto window=[&](unsigned rate,bool hot=true,bool world=true,bool selected=true) {
+            now+=1;
+            count+=rate;
+            return heat.update(selected,world,hot,now,count);
+        };
+        for (int i=0;i<20;++i) assert(!window(40,false) && !heat.paused);
+        assert(window(44));
+        assert(window(44) && window(44));
+        assert(window(52) && !heat.paused);
+        assert(window(45) && window(45));
+        assert(!window(0,true,false) && !heat.paused);
+        assert(window(40) && window(40) && window(40));
+        assert(!window(40) && heat.paused);
+        for (int i=0;i<30;++i) assert(!window(60) && heat.paused);
+        assert(window(60,false));
+        for (int i=0;i<7;++i) assert(window(60,false) && heat.paused);
+        assert(window(55,false) && heat.paused);
+        assert(window(60,false));
+        assert(!window(60,false,false) && heat.paused);
+        for (int i=0;i<8;++i) assert(window(56,false) && heat.paused);
+        assert(!window(56,false) && !heat.paused);
+        assert(window(38) && window(38) && window(38));
+        now+=120;
+        assert(window(38) && !heat.paused);
+        assert(window(36) && window(36) && !window(36) && heat.paused);
+        assert(!window(60,true,true,false) && !heat.paused);
+        for (int i=0;i<20;++i) assert(window(0) && !heat.paused);
+        assert(heat.update(true,true,true,now-1,1));
+        assert(!heat.update(true,true,true,NAN,2) && !heat.paused);
+    }
     FramePolicy policy{};
     {
         constexpr int rates[]{30,60,120};

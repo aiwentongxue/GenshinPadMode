@@ -90,7 +90,20 @@ void PadMode::ShowActionResult(QuickAction action,bool success) {
     self.tableView.rowHeight=UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight=52;
     self.tableView.cellLayoutMarginsFollowReadableWidth=YES;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(frameStatusChanged:)
+        name:FrameStatusChanged object:nil];
     [self reload];
+}
+- (void)frameStatusChanged:(NSNotification *)note {
+    if (!self.viewIfLoaded.window) return;
+    NSUInteger index=[self.headings indexOfObject:@"画面"];
+    if (index==NSNotFound || index>=self.footers.count) return;
+    NSMutableArray *updated=[self.footers mutableCopy];
+    updated[index]=[NSString stringWithFormat:@"%@\n%@",Diagnostics(),FrameMenuStatus() ?: @""];
+    self.footers=updated;
+    [UIView performWithoutAnimation:^{
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:index] withRowAnimation:UITableViewRowAnimationNone];
+    }];
 }
 - (void)closePanel { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)reload {

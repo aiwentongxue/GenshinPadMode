@@ -81,6 +81,7 @@ bool requestSpatial;
 std::atomic<int> selectedScale;
 std::atomic<uint64_t> validPresentations;
 std::atomic<bool> confirmingScale;
+std::atomic<bool> checkingCadence;
 #if defined(GPM_DEVICE_TESTS)
 std::atomic<uint64_t> scheduledDrawables, presentedDrawables, zeroPresentationTimes;
 #endif
@@ -434,7 +435,7 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
             samples.record(time, world, targetFPS, scale);
         }];
 #else
-        if (confirmingScale.load(std::memory_order_relaxed)) {
+        if (confirmingScale.load(std::memory_order_relaxed) || checkingCadence.load(std::memory_order_relaxed)) {
             [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
                 if (shown.presentedTime > 0) ++validPresentations;
             }];
@@ -813,7 +814,7 @@ void RefreshGraphics() {
         }
     } else if (scaleTrial.scale) scaleTrial.started=-1;
     ApplyFPS();
-    UpdateFrameConditions(world,currentFPS.load());
+    checkingCadence=UpdateFrameConditions(world,currentFPS.load(),validPresentations.load());
 }
 
 }  // namespace

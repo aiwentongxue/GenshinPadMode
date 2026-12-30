@@ -25,5 +25,6 @@ bool ANRChosen();
 void ConfigureFrameMenu();
 void RefreshFrameCaptionBeforeCanvas();
 NSString *FrameMenuStatus();
-void UpdateFrameConditions(bool world,int gameFPS);
+bool UpdateFrameConditions(bool world,int gameFPS,uint64_t nativePresentations);
+extern NSNotificationName const FrameStatusChanged;
 } // namespace PadMode
