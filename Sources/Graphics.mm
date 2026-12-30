@@ -1,4 +1,7 @@
-#import "MetalBindings.hpp"
+#if defined(GPM_DEVICE_TESTS)
+#import "../Tests/WorldSamples.hpp"
+#endif
+#import "Lighting.hpp"
 #import "Game.hpp"
 #import "RenderTrial.hpp"
 #import "CameraOptions.hpp"
@@ -427,6 +430,7 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
 
 id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPassDescriptor *pass) {
     pass=InterpolationPass(buffer,pass,sawWorld.load());
+    pass=PrepareLighting(buffer,pass,sawWorld.load());
     id<MTLTexture> color = pass.colorAttachments[0].texture;
     NSString *label = color.label;
 #if defined(GPM_DEVICE_TESTS)
@@ -468,7 +472,7 @@ id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPass
 #if defined(GPM_DEVICE_TESTS)
     TrackDeviceRenderPass(encoder, pass);
 #endif
-    return encoder;
+    return BindLighting(buffer,encoder,pass,reinterpret_cast<IMP>(originalRenderEncoder));
 }
 
 void EncodeSpatial(id<MTLFXSpatialScaler> scaler, SEL selector, id<MTLCommandBuffer> buffer) {
@@ -483,6 +487,9 @@ void EncodeSpatial(id<MTLFXSpatialScaler> scaler, SEL selector, id<MTLCommandBuf
         lastInput=dims;
     }
     originalSpatialEncode(scaler, selector, buffer);
+#if defined(GPM_DEVICE_TESTS)
+    if (sawWorld.load()) RecordWorldSample(buffer,scaler.outputTexture);
+#endif
 }
 
 id<MTLFXSpatialScaler> __attribute__((ns_returns_retained)) MakeSpatial(
@@ -866,6 +873,7 @@ void StartGraphics() {
     ObserveSamplerDevice(device);
     ConfigureANR(device);
     ConfigureFrameMenu();
+    StartLighting(device);
 #if defined(GPM_DEVICE_TESTS)
     InstallDeviceRenderGraph(device);
 #endif

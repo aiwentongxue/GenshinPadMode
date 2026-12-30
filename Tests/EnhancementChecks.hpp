@@ -5,10 +5,18 @@
 namespace Trial {
 struct Stage { Option option; int value; double duration; };
 static constexpr Stage detail[]={
-    {Option::Anisotropy,2,2},{Option::Anisotropy,4,2},{Option::Anisotropy,8,2},{Option::Anisotropy,16,2},
-    {Option::Anisotropy,0,1},{Option::SceneDetail,1,4},{Option::SceneDetail,2,4},
-    {Option::SceneDetail,3,6},{Option::SceneDetail,0,2}
+    {Option::SceneDetail,0,5},{Option::SceneDetail,1,5},{Option::SceneDetail,2,5},
+    {Option::SceneDetail,3,7},{Option::SceneDetail,0,5}
 };
+static constexpr Stage lighting[]={
+    {Option::IndirectLight,0,4},{Option::IndirectLight,1,5},{Option::VolumetricFog,1,6},
+    {Option::Reflection,2,5},{Option::Subsurface,1,9},{Option::Subsurface,0,4}
+};
+static constexpr Stage sampler[]={
+    {Option::Anisotropy,0,3},{Option::Anisotropy,2,3},{Option::Anisotropy,4,3},
+    {Option::Anisotropy,8,3},{Option::Anisotropy,16,3},{Option::Anisotropy,0,3}
+};
+static unsigned sampleBase;
 static const Stage *stages;
 static size_t index, count;
 static double until;
@@ -22,6 +30,7 @@ static void Restore() {
 }
 static void Cancel(Option changed=Option::Count) {
     if (!stages) return;
+    RequestWorldSample(0);
     if (current!=changed) Restore();
     current=Option::Count;
     stages=nullptr;
@@ -31,13 +40,24 @@ static void Run(NSString *command,bool world) {
     if (command) {
         Cancel();
         if ([command hasPrefix:@"detail "] && world && ActiveGame()) {
-            stages=detail; count=std::size(detail); index=0; until=0;
+            stages=detail; count=std::size(detail); index=0; until=0; sampleBase=100;
+        } else if ([command hasPrefix:@"lighting "] && world && ActiveGame()) {
+            stages=lighting; count=std::size(lighting); index=0; until=0; sampleBase=200;
+        } else if ([command hasPrefix:@"sampler "] && world && ActiveGame()) {
+            stages=sampler; count=std::size(sampler); index=0; until=0; sampleBase=300;
         }
     }
     if (!stages) return;
     if (!world || !ActiveGame() || !WorldPage()) { Cancel(); return; }
     auto now=CACurrentMediaTime();
     if (now<until) return;
+    static bool captured;
+    if (index && !captured) {
+        RequestWorldSample(sampleBase+unsigned(index));
+        captured=true; until=now+.5; return;
+    }
+    captured=false;
+    RequestWorldSample(0);
     if (index==count || current!=stages[index].option) Restore();
     if (index==count) {
         Log(@"qa enhancements complete");

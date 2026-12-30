@@ -53,11 +53,15 @@ static std::atomic<CopyLodConfig> originalCopyLodConfig{nullptr};
 static void CopyLod(void *destination, const LodConfig *native) {
     const auto original = originalCopyLodConfig.load(std::memory_order_acquire);
     const float detail = lodDetail.load(std::memory_order_relaxed);
-    if (detail == 1.0f) return original(destination, native);
+    if (!native || detail == 1.0f) return original(destination, native);
     // Both the global configurator and layers with their own LOD settings
     // use this copy. The native flags still select which meshes may be drawn.
     LodConfig config = *native;
     config.distances = SceneDetailPolicy::ScaleGrassLodDistances(config.distances, config.enabled, detail);
+    if (diagnosticsEnabled && native->distances!=config.distances) {
+        static std::atomic<float> reported;
+        if (reported.exchange(detail)!=detail) Log(@"grass_lod copy detail=%.2f",detail);
+    }
     original(destination, &config);
 }
 
@@ -133,6 +137,11 @@ static void SyncQuality(const Profile &profile, Preset preset, uint64_t memory) 
     lastManager = manager;
     const int baseline = appliedQuality >= 0 ? nativeQuality : current;
     const int desired = GrassQualityLevel(baseline, preset, memory);
+    if (diagnosticsEnabled) {
+        static int last=-1;
+        if (last!=desired) Log(@"grass_quality observed=%d native=%d target=%d",current,baseline,desired);
+        last=desired;
+    }
     if (current != desired) {
         setQuality(desired);
         if (Read<int>(manager + qualityField) != desired) return;
@@ -193,11 +202,8 @@ static void Sync(Preset preset, uint64_t memory) {
         rangeOverride = {};
     if (*std::max_element(original.begin(), original.end()) <= 0 ||
         *std::max_element(current.begin(), current.end()) <= 0) return;
-    auto desired = current;
-    if (enabled)
-        desired = SceneDetailPolicy::NormalizeGrassRanges(current);
-    else if (rangeOverride.native)
-        desired = rangeOverride.baseline;
+    auto baseline=rangeOverride.native ? rangeOverride.baseline : current;
+    const auto desired=SceneDetailPolicy::GrassViewRanges(baseline,preset);
     if (current == desired && !refreshLod) {
         SyncQuality(*profile, preset, memory);
         return;
@@ -220,12 +226,13 @@ static void Sync(Preset preset, uint64_t memory) {
     if (VoidCall(setViewRange, receiver, arguments) &&
         Read<GrassRanges>(Read<uintptr_t>(native + nativeRangesField)) == desired) {
         if (desired != current)
-            rangeOverride = enabled ? RangeOverride{configurator, native, original, current, desired} : RangeOverride{};
+            rangeOverride = enabled ? RangeOverride{configurator, native, original, baseline, desired} : RangeOverride{};
         refreshLod = false;
         if (diagnosticsEnabled)
-            Log(@"grass_draw_distance preset=%d previous_max=%d applied_max=%d",
+            Log(@"grass_draw_distance preset=%d previous_max=%d applied_max=%d ranges=%d,%d,%d,%d,%d,%d",
                 static_cast<int>(preset), *std::max_element(current.begin(), current.end()),
-                *std::max_element(desired.begin(), desired.end()));
+                *std::max_element(desired.begin(), desired.end()),desired[0],desired[1],desired[2],
+                desired[3],desired[4],desired[5]);
         SyncQuality(*profile, preset, memory);
     }
 }

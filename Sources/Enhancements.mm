@@ -1,4 +1,8 @@
-#import "MetalBindings.hpp"
+#if defined(GPM_DEVICE_TESTS)
+#import "../Tests/WorldSamples.hpp"
+#endif
+#import "Lighting.hpp"
+#include <vector>
 #import "MobileBindings.hpp"
 #import "Options.hpp"
 #import "CameraOptions.hpp"
@@ -34,6 +38,21 @@ template<size_t N> static bool Matches(uintptr_t address,const uint32_t (&words)
 }
 #include "Features/DomainMap.hpp"
 #include "Features/SceneDetail.hpp"
+#include "Features/SubsurfaceProfiles.hpp"
+
+void LightingScene(bool world) {
+    if (!Mainland73() || Value(Option::Reflection)!=1) return;
+    auto &profile=NativeDomainMap::mainland73;
+    auto id=world ? NativeDomainMap::CurrentScene(profile,NativeDomainMap::ModuleTable(profile)) : 0;
+    bool active=PaimoniaPublishReflectionScene(id);
+#if defined(GPM_DEVICE_TESTS)
+    static unsigned prev=~0u;
+    if (prev!=id) Log(@"lighting reflection scene=%u enabled=%d",id,active);
+    prev=id;
+#else
+    (void)active;
+#endif
+}
 #include "Features/Paimon.hpp"
 #include "Features/Distance.hpp"
 #include "Features/Teleport.hpp"
@@ -172,6 +191,9 @@ bool ToggleDialogue() {
 bool ApplyOption(Option id,int value) {
     if (!IsValid(id,value) || (value && !Ready(id))) return false;
     switch (id) {
+        case Option::IndirectLight: case Option::Reflection: case Option::VolumetricFog: case Option::Subsurface:
+            if (!SetLighting(id,value)) return false;
+            break;
         case Option::SceneDetail: if (!NativeSceneDetail::Apply(value)) return false; break;
         case Option::WideAngle: case Option::HideFog: if (!ApplyCameraOption(id,value)) return false; break;
         case Option::ClearCharacter: SetVisibleCharacter(value); break;
@@ -207,6 +229,8 @@ int Value(Option id) {
 bool Ready(Option id) {
     if (!NativeDomainMap::HasDrawable()) return false;
     switch (id) {
+        case Option::IndirectLight: case Option::Reflection: case Option::VolumetricFog: case Option::Subsurface:
+            return LightingReady(id);
         case Option::SceneDetail: return NativeSceneDetail::Ready();
         case Option::Anisotropy: return SamplerReady();
         case Option::WideAngle: case Option::HideFog: return CameraOptionReady(id);
@@ -244,6 +268,7 @@ void StartEnhancements() {
     if (!Mainland73()) return;
     NativeCameraDistance::Prepare();
     NativeSceneDetail::Start();
+    NativeSubsurfaceMaterials::Install();
     for (size_t i=0;i<OptionCount;++i) {
         NSInteger v=[NSUserDefaults.standardUserDefaults integerForKey:Preference(i)];
         if (v>0 && v<=300 && IsValid(static_cast<Option>(i),v)) pending[i]=static_cast<int>(v);
@@ -265,7 +290,9 @@ void StartEnhancements() {
     }];
 }
 void BeforeCanvas() {
-    if (Mainland73()) NativeTeleport::BeforeCanvas();
+    if (!Mainland73()) return;
+    NativeTeleport::BeforeCanvas();
+    NativeSubsurfaceMaterials::BeforeCanvas();
 }
 bool RunQuickAction(QuickAction id) {
     if (!ActiveGame()) return false;

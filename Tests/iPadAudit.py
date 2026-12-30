@@ -116,7 +116,7 @@ def main():
     parser.add_argument("--device", required=True)
     parser.add_argument("--region", choices=("mainland", "global"), default="mainland")
     parser.add_argument("--compare", type=Path)
-    parser.add_argument("--request", choices=("detail", "hud", "fps", "fps-0.5", "scales", "graph", "graph1", "spatial-ab",
+    parser.add_argument("--request", choices=("detail", "lighting", "sampler", "hud", "fps", "fps-0.5", "scales", "graph", "graph1", "spatial-ab",
                                               "spatial-default-ab", "pointer-probe", "pointer-center", "stop"))
     args = parser.parse_args()
     profile, bundle, _ = read_profile(args.credentials / "描述文件.mobileprovision")

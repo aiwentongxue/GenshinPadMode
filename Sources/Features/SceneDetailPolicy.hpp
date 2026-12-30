@@ -73,6 +73,9 @@ struct AssetDiscovery {
 
 // If the game replaces a field while an override is active, its new value
 // becomes the baseline. A disabled layer stays disabled.
+constexpr float VegetationScale(Preset preset) {
+    return std::array<float,4>{1.f,1.2f,1.5f,1.8f}[static_cast<size_t>(preset)];
+}
 struct AssetRatios {
     using Fields = std::array<float, 7>;
     Fields baseline{};
@@ -90,16 +93,16 @@ struct AssetRatios {
             if (preset != Preset::native && std::isfinite(baseline[i]) && baseline[i] > 0)
                 current[i] = requested[i];
         }
-        // The grass streaming layer has its own scale, independent of scenery.
-        // Normalize the known tripled value and preserve other asset settings.
-        if (preset != Preset::native && baseline.back() == 3.0f)
-            current.back() = 1.0f;
+        // Match streaming to the active draw distance without reviving
+        // a layer that is disabled by the scene.
+        if (preset!=Preset::native && baseline.back()>0 && baseline.back()<=3)
+            current.back()=std::max(baseline.back(),VegetationScale(preset));
         return applied = current;
     }
 };
 
 inline int GrassQualityLevel(int native, Preset preset, uint64_t memory) {
-    if (memory < 32 * GiB) return native;
+    if (memory < 9 * GiB) return native;
     if (preset == Preset::veryHigh) return std::max(native, 5);
     if (preset == Preset::high) return std::max(native, 4);
     return native;
@@ -107,22 +110,26 @@ inline int GrassQualityLevel(int native, Preset preset, uint64_t memory) {
 
 using GrassRanges = std::array<int32_t, 6>;
 
-inline GrassRanges NormalizeGrassRanges(const GrassRanges &current) {
-    constexpr GrassRanges standard{120, 95, 80, 60, 50, 38};
-    GrassRanges normalized = current;
-    for (size_t i = 0; i < current.size(); ++i) {
-        if (current[i] == 0 || current[i] == standard[i]) continue;
-        if (current[i] != 3 * standard[i]) return current;
-        normalized[i] = standard[i];
+inline GrassRanges GrassViewRanges(const GrassRanges &baseline,Preset preset) {
+    GrassRanges ranges=baseline;
+    if (preset==Preset::native) return ranges;
+    // Never scale our last override. Cap additional visibility in mobile
+    // distance units and leave scene-specific or disabled entries intact.
+    for (int &entry:ranges) {
+        if (entry<=0 || entry>180) continue;
+        entry=std::min(200,int(std::lround(float(entry)*VegetationScale(preset))));
     }
-    return normalized;
+    return ranges;
 }
 
 inline float GrassLodDetail(Preset preset, uint64_t memory) {
-    if (preset == Preset::native) return 1.0f;
-    const float models = profiles[static_cast<size_t>(preset)].models;
-    const float limit = memory >= 32 * GiB ? 4.0f : memory >= 10 * GiB ? 2.0f : 1.0f;
-    return std::min(models, limit);
+    if (preset==Preset::native) return 1.f;
+    return std::min(VegetationScale(preset),memory>=9*GiB ? 1.8f : 1.25f);
+}
+
+inline float MeshBias(float base,Preset preset) {
+    if (preset==Preset::native || !std::isfinite(base) || base<=0 || base>=4) return base;
+    return std::min(4.f,base*std::array<float,4>{1,1.35f,1.8f,2.4f}[static_cast<size_t>(preset)]);
 }
 
 using GrassLodDistances = std::array<float, 5>;
@@ -139,11 +146,10 @@ inline GrassLodDistances ScaleGrassLodDistances(GrassLodDistances native, const 
     }
     if (farthest == 0) return native;
     for (size_t i = 0; i < native.size(); ++i) {
-        if (!enabled[i] || native[i] == 0 || native[i] == farthest) continue;
-        // Move the detailed mesh transitions without expanding the distance
-        // at which the engine stops drawing this layer.
-        const float fraction = native[i] / farthest;
-        native[i] *= detail / (1.0f + (detail - 1.0f) * fraction);
+        if (!enabled[i] || native[i]==0 || farthest>180.f) continue;
+        // Do not let the per-patch LOD cutoff undo the extended ranges.
+        // Keep transitions ordered when the high tier reaches the cap.
+        native[i]*=std::min(detail,200.f/farthest);
     }
     return native;
 }

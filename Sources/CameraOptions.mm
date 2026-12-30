@@ -2,6 +2,8 @@
 #import "CameraOptions.hpp"
 #import "MobileBindings.hpp"
 #import "FrameGeneration.hpp"
+#import "Lighting.hpp"
+#include <algorithm>
 #include "Features/WideAngleProjection.hpp"
 #include "Features/WorldOptions.hpp"
 
@@ -73,6 +75,7 @@ bool ReadProjection(void *getter, Projection &p) {
     memcpy(p.elements,static_cast<char *>(matrix)+16,sizeof(p.elements));
     return p.perspective();
 }
+#include "Features/LightSources.hpp"
 bool WriteProjection(void *setter, Projection &p) {
     void *args[]={p.elements};
     return UI::Invoke(world.object,setter,args);
@@ -134,8 +137,9 @@ bool ApplyCameraOption(Option id,int value) {
 }
 void TrackCamera(void *camera,bool isWorld) {
     if (!Mainland73()) return;
+    LightingScene(isWorld);
     if (!isWorld) return;
-    if (!lensAvailable || (Value(Option::WideAngle) && camera!=world.object)) Prepare(camera);
+    if (!lensAvailable || ((Value(Option::WideAngle) || PaimoniaSceneLightingNeedsCamera()) && camera!=world.object)) Prepare(camera);
     bool hidden=Value(Option::HideFog);
     if (fog.needsUpdate(hidden)) SetFog(hidden);
 }
@@ -158,7 +162,7 @@ void BeforeWorldCull(void *layer) {
     if (resetRequired && world.resetHistory) UI::Invoke(layer,world.resetHistory);
     resetRequired=false;
 }
-void AfterWorldCull(void *layer) {
+void UpdateLens(void *layer) {
     if (!NSThread.isMainThread || layer!=world.layer || !world.object || !world.lens.applied ||
         !Value(Option::WideAngle) || MainCamera()!=world.object) return;
     Projection stable,current;
@@ -176,5 +180,10 @@ void AfterWorldCull(void *layer) {
     }
     if (scale!=next) Log(@"world angle=%.1f native=%.1f lens=%.1f projection=%.5f",world.lens.applied,world.lens.native,Lens(),current.elements[5]);
     scale=next;
+}
+void AfterWorldCull(void *layer) {
+    UpdateLens(layer);
+    if (NSThread.isMainThread && layer==world.layer && world.object && PaimoniaSceneLightingNeedsCamera() &&
+        MainCamera()==world.object && IsWorldCamera(world.object)) PublishLightingCamera();
 }
 }

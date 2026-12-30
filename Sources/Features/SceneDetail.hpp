@@ -313,6 +313,40 @@ static bool RefreshLoadedProfiles(const Bindings &bindings, Preset preset) {
     return true;
 }
 
+// Streaming ratios select assets while the engine's LOD bias controls
+// which mesh is actually drawn for already loaded trees and props.
+struct MeshSetting {
+    float original=0,applied=0;
+    void Sync(Preset preset) {
+        if (!applied && preset==Preset::native) return;
+        static void *type=FindClass("UnityEngine.CoreModule.dll","UnityEngine","QualitySettings");
+        static auto get=TypedMethod(type,"get_lodBias","Single",{});
+        static auto set=TypedMethod(type,"set_lodBias","Void",{"Single"});
+        if (!get || !set) return;
+        auto read=[&]() {
+            void *box=Call(get);
+            return HasType(box,"Single") ? UI::Read<float>(box,16) : 0.f;
+        };
+        auto current=read();
+        if (!(current>0 && std::isfinite(current))) return;
+        if (!applied || fabsf(current-applied)>.0001f) {
+            original=current;
+            applied=0;
+        }
+        float wanted=MeshBias(original,preset);
+        if (fabsf(current-wanted)>.0001f) {
+            void *args[]={&wanted};
+            if (!VoidCall(set,nullptr,args)) return;
+            float observed=read();
+            if (diagnosticsEnabled)
+                Log(@"mesh_lod preset=%d native=%.3f requested=%.3f observed=%.3f",int(preset),original,wanted,observed);
+            if (!(observed>0 && std::isfinite(observed))) return;
+            applied=observed;
+        }
+        if (preset==Preset::native) applied=0;
+    }
+};
+static MeshSetting mesh;
 static Preset active;
 static double verifyAfter;
 static NSString *const trialKey=@"GPM.Detail.Unconfirmed";
@@ -324,6 +358,7 @@ static void Restore() {
     if (!modifiedProfiles.empty()) SyncProfiles(Preset::native);
     SyncRegionalProfiles(Preset::native);
     NativeGrassDrawDistance::Sync(Preset::native,0);
+    mesh.Sync(Preset::native);
 }
 static bool Apply(int index) {
     auto wanted=static_cast<Preset>(index);
@@ -345,6 +380,7 @@ static bool Apply(int index) {
     discovery={};
     SyncRegionalProfiles(active);
     NativeGrassDrawDistance::Sync(active,NSProcessInfo.processInfo.physicalMemory);
+    mesh.Sync(active);
     return true;
 }
 
@@ -370,7 +406,7 @@ static void Tick() {
         NativeFontaineStreaming::Install();
     }
     if (active==Preset::native) {
-        if (!modifiedProfiles.empty() || !changedRegions.empty() || NativeGrassDrawDistance::NeedsRestore()) Restore();
+        if (mesh.applied || !modifiedProfiles.empty() || !changedRegions.empty() || NativeGrassDrawDistance::NeedsRestore()) Restore();
         return;
     }
     if (Pressure(os_proc_available_memory())) { PressureWarning(); return; }
@@ -386,6 +422,7 @@ static void Tick() {
                                     modifiedProfiles.size(),(CACurrentMediaTime()-now)*1000);
     }
     NativeGrassDrawDistance::Sync(active,NSProcessInfo.processInfo.physicalMemory);
+    mesh.Sync(active);
     if (verifyAfter && now>=verifyAfter && !modifiedProfiles.empty()) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:trialKey];
         verifyAfter=0;

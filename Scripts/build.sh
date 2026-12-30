@@ -33,9 +33,21 @@ if [[ -n "${GPM_ANR_MODEL:-}" ]]; then
     xcrun --sdk iphoneos metallib "$stage/compose.air" -o "$framework/ANR/Compose.metallib"
     cp "$vendor/NOTICE.md" "$framework/ANR/NOTICE.md"
 fi
+light="$root/Sources/Lighting"
+xcrun --sdk iphoneos metal -target air64-apple-ios16.0 -std=metal3.0 -O2 \
+    -c "$light/SceneLighting.metal" -o "$stage/world.air"
+xcrun --sdk iphoneos metallib "$stage/world.air" -o "$framework/World.metallib"
+lightFlags=()
+if [[ "${GPM_DEVICE_TESTS:-0}" == 1 ]]; then lightFlags+=(-DGPM_DEVICE_TESTS=1); fi
+for source in "$light"/{FrameContext,SceneLighting,SubsurfaceMaterials}.m; do
+    object="$stage/${source:t:r}.o"
+    xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$sdk" \
+        -std=gnu11 -O2 -fobjc-arc -Wall -Wextra -fvisibility=hidden "${lightFlags[@]}" -c "$source" -o "$object"
+    provider+=("$object")
+done
 diagnostics=()
 if [[ -v GPM_DEVICE_TESTS && "$GPM_DEVICE_TESTS" == "1" ]]; then
-    diagnostics+=(-DGPM_DEVICE_TESTS=1 "$root/Tests/DeviceRenderGraph.mm" "$root/Tests/PointerLockProbe.mm" "$root/Tests/DeviceBindings.mm" "$root/Tests/ANRProbe.mm")
+    diagnostics+=(-DGPM_DEVICE_TESTS=1 "$root/Tests/DeviceRenderGraph.mm" "$root/Tests/PointerLockProbe.mm" "$root/Tests/DeviceBindings.mm" "$root/Tests/WorldSamples.mm" "$root/Tests/ANRProbe.mm")
 fi
 
 xcrun --sdk iphoneos clang++ -target arm64-apple-ios16.0 -isysroot "$sdk" \

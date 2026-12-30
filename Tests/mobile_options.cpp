@@ -38,12 +38,26 @@ int main() {
         AssetRatios::Fields base{1,1,1,0,1,1,3};
         AssetRatios asset(base);
         auto now=asset.Update(base,Preset::high);
-        assert(now[0]==2.2f && now[1]==3 && now[3]==0 && now[6]==1);
+        assert(now[0]==2.2f && now[1]==3 && now[3]==0 && now[6]==3);
         now[1]=0.75f;
         now=asset.Update(now,Preset::veryHigh);
         assert(now[0]==3 && now[1]==4 && now[3]==0);
         base[1]=0.75f;
         assert(asset.Update(now,Preset::native)==base);
+        const GrassRanges table{120,95,80,60,50,0};
+        const auto mid=GrassViewRanges(table,Preset::medium), high=GrassViewRanges(table,Preset::high);
+        const auto top=GrassViewRanges(table,Preset::veryHigh);
+        assert(mid[0]==144 && high[0]==180 && top[0]==200 && top[1]==171 && top[5]==0);
+        assert(GrassViewRanges(table,Preset::native)==table);
+        assert(GrassQualityLevel(2,Preset::veryHigh,12*GiB)==5);
+        assert(GrassQualityLevel(2,Preset::veryHigh,8*GiB)==2);
+        assert(GrassQualityLevel(3,Preset::native,12*GiB)==3);
+        assert(MeshBias(1,Preset::veryHigh)>MeshBias(1,Preset::high));
+        assert(MeshBias(.8f,Preset::native)==.8f);
+        const GrassLodDistances distances{4,10,40,60,99};
+        const auto adjusted=ScaleGrassLodDistances(distances,{1,1,1,1,0},1.5f);
+        assert(adjusted[3]==90 && adjusted[4]==99);
+        assert(ScaleGrassLodDistances(distances,{1,2,1,1,1},1.5f)==distances);
     }
     for (size_t i=0; i<OptionCount; ++i) {
         auto id=static_cast<Option>(i);
