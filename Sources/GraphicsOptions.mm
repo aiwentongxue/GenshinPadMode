@@ -295,7 +295,7 @@ bool UpdateFrameConditions(bool world,int gameFPS,uint64_t nativePresentations) 
     bool wasPaused=thermalPacing.paused;
     const auto heat=NSProcessInfo.processInfo.thermalState;
     const bool measuringWorld=eligible && (wasPaused || InterpolationActive());
-    const bool measure=thermalPacing.update(starSelected,measuringWorld,heat>=NSProcessInfoThermalStateSerious,
+    const bool measure=thermalPacing.update(starSelected,measuringWorld,int(heat),
         CACurrentMediaTime(),nativePresentations);
     const bool run=eligible && !thermalPacing.paused;
     if (run) {
@@ -308,7 +308,7 @@ bool UpdateFrameConditions(bool world,int gameFPS,uint64_t nativePresentations) 
     }
     Interpolate(run);
     if (wasPaused!=thermalPacing.paused)
-        Log(@"ANR thermal paused=%d base=%.2f thermal=%ld selected=%d",thermalPacing.paused,thermalPacing.fps,(long)heat,starSelected);
+        Log(@"ANR thermal paused=%d base=%.2f thermal=%ld selected=%d recovery=%d",thermalPacing.paused,thermalPacing.fps,(long)heat,starSelected,thermalPacing.recoverySeconds());
     static NSString *lastStatus;
     if (starSelected || lastStatus) {
         NSString *status=starSelected ? FrameMenuStatus() : nil;
@@ -332,7 +332,9 @@ NSString *FrameMenuStatus() {
     if (!starSelected) return @"在游戏的「图像 → 帧率」中选择 120* 可开启 ANR 帧生成。";
     if (thermalPacing.paused) {
         if (NSProcessInfo.processInfo.thermalState>=NSProcessInfoThermalStateSerious)
-            return @"120* 已选中。设备发热，已暂停插帧。降温后原帧率连续约 8 秒达到 56 FPS 将自动恢复。";
+            return @"120* 已选中。设备发热，已暂停插帧。降温后将重新检测原帧率，稳定在 56 FPS 以上时自动恢复。";
+        if (thermalPacing.relapses)
+            return [NSString stringWithFormat:@"120* 已选中。恢复后再次掉帧，已暂停插帧。原帧率连续约 %d 秒达到 56 FPS 后重试。",thermalPacing.recoverySeconds()];
         return @"120* 已选中。原帧率偏低，已暂停插帧。原帧率连续约 8 秒达到 56 FPS 将自动恢复。";
     }
     return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";

@@ -11,7 +11,7 @@ int main() {
         auto window=[&](unsigned rate,bool hot=true,bool world=true,bool selected=true) {
             now+=1;
             count+=rate;
-            return heat.update(selected,world,hot,now,count);
+            return heat.update(selected,world,hot ? 2 : 1,now,count);
         };
         for (int i=0;i<20;++i) assert(!window(40,false,true,false) && !heat.paused);
         assert(window(44));
@@ -35,8 +35,8 @@ int main() {
         assert(window(36) && window(36) && !window(36) && heat.paused);
         assert(!window(60,true,true,false) && !heat.paused);
         for (int i=0;i<20;++i) assert(window(0) && !heat.paused);
-        assert(heat.update(true,true,true,now-1,1));
-        assert(!heat.update(true,true,true,NAN,2) && !heat.paused);
+        assert(heat.update(true,true,2,now-1,1));
+        assert(!heat.update(true,true,2,NAN,2) && !heat.paused);
         // A real GPU-bound sequence had 30 game frames per second while
         // nominal. Ignore a transient dip, then pause on sustained load.
         for (int i=0;i<5;++i) assert(window(30,false) && !heat.paused);
@@ -47,6 +47,25 @@ int main() {
         assert(!window(60,true) && heat.paused);
         for (int i=0;i<8;++i) assert(window(60,false) && heat.paused);
         assert(!window(60,false) && !heat.paused);
+        // Reproduce the Air's 34 -> 60 -> 34 cycle at the same temperature.
+        for (int wait : {30,60,120,120}) {
+            for (int i=0;i<5;++i) assert(window(34,false) && !heat.paused);
+            assert(!window(34,false) && heat.paused && heat.recoverySeconds()==wait);
+            for (int i=0;i<wait;++i) assert(window(60,false) && heat.paused);
+            assert(!window(60,false) && !heat.paused);
+        }
+        for (int i=0;i<6;++i) window(34,false);
+        assert(heat.paused && heat.recoverySeconds()==120);
+        for(int i=0;i<8;++i) {
+            count+=60;
+            assert(heat.update(true,true,0,++now,count) && heat.recoverySeconds()==8);
+        }
+        count+=60;
+        assert(!heat.update(true,true,0,++now,count) && !heat.paused);
+        for (int i=0;i<25;++i) window(60,false);
+        for (int i=0;i<5;++i) window(34,false);
+        assert(heat.paused && heat.recoverySeconds()==8);
+        assert(!window(60,false,true,false) && !heat.paused);
     }
     FramePolicy policy{};
     {
