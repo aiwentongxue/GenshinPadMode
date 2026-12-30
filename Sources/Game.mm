@@ -11,6 +11,7 @@ intptr_t gameSlide;
 bool supportedGame;
 const GameLayout *gameLayout;
 
+#if defined(GPM_DEVICE_TESTS)
 void Log(NSString *format, ...) {
     @autoreleasepool {
         va_list args;
@@ -33,6 +34,8 @@ void Log(NSString *format, ...) {
         }
     }
 }
+
+#endif
 
 static bool HasExpectedDispatchers(const GameLayout &layout, uintptr_t slide,
                                    const segment_command_64 *text) {

@@ -24,8 +24,7 @@ constexpr bool nearSize(Extent a, Extent b) {
 // The camera can be a different size from both Spatial and the display.
 // Keep the inference grid stable across in-game changes to render scale.
 constexpr unsigned solverScale(unsigned width, unsigned height) {
-    // Fit the mobile solver to ~one million input pixels per pair. This
-    // leaves room for a native-size UI and the original render targets.
+    // Leave room for a native-size UI and the original render targets.
     return uint64_t(width)*height>2560ull*1080ull ? 3 : 2;
 }
 
@@ -37,6 +36,16 @@ constexpr unsigned axis(unsigned pixels, unsigned scale, unsigned minimum, unsig
     return n < minimum ? minimum : n > maximum ? maximum : n;
 }
 constexpr Extent solverSize(Extent output) {
+    // On wide phone displays the short side can reach the model's lower
+    // bound while preserving the camera aspect. Never undersample by more
+    // than 3.5 on either axis. Keep one grid for the entire session so a
+    // thermal state change never forces a GPU graph rebuild in gameplay.
+    if (output.height>=1080 && output.height<=1440 &&
+        output.width>=2*output.height && output.width<=3*output.height) {
+        const unsigned h=output.height<=1260 ? 360 : (2*output.height+55)/56*8;
+        const unsigned w=(output.width*h+8*output.height-1)/(8*output.height)*8;
+        return {w,h};
+    }
     const unsigned scale = solverScale(output.width, output.height);
     return {axis(output.width, scale, 640, 7680), axis(output.height, scale, 360, 4320)};
 }

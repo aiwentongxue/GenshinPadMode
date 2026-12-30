@@ -16,6 +16,15 @@ static constexpr Stage sampler[]={
     {Option::Anisotropy,0,3},{Option::Anisotropy,2,3},{Option::Anisotropy,4,3},
     {Option::Anisotropy,8,3},{Option::Anisotropy,16,3},{Option::Anisotropy,0,3}
 };
+static constexpr Stage camera[]={
+    {Option::WideAngle,0,3},{Option::WideAngle,75,3},{Option::WideAngle,100,3},
+    {Option::WideAngle,0,3},{Option::Distance,300,3},{Option::Distance,0,3},
+    {Option::HideFog,0,3},{Option::HideFog,1,3},{Option::HideFog,0,3}
+};
+static constexpr Stage portrait[]={
+    {Option::ClearCharacter,0,3},{Option::ClearCharacter,1,3},{Option::ClearCharacter,0,3},
+    {Option::Subsurface,0,3},{Option::Subsurface,1,9},{Option::Subsurface,0,3}
+};
 static unsigned sampleBase;
 static const Stage *stages;
 static size_t index, count;
@@ -45,6 +54,10 @@ static void Run(NSString *command,bool world) {
             stages=lighting; count=std::size(lighting); index=0; until=0; sampleBase=200;
         } else if ([command hasPrefix:@"sampler "] && world && ActiveGame()) {
             stages=sampler; count=std::size(sampler); index=0; until=0; sampleBase=300;
+        } else if ([command hasPrefix:@"camera "] && world && ActiveGame()) {
+            stages=camera; count=std::size(camera); index=0; until=0; sampleBase=400;
+        } else if ([command hasPrefix:@"portrait "] && world && ActiveGame()) {
+            stages=portrait; count=std::size(portrait); index=0; until=0; sampleBase=500;
         }
     }
     if (!stages) return;

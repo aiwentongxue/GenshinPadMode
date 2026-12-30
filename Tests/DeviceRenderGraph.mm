@@ -9,6 +9,9 @@
 @property unsigned bindings;
 @property unsigned draws;
 @property BOOL inspectDraws;
+@property unsigned detailSample;
+@property BOOL tree;
+@property uint64_t treeDraws, treeInstances, treeElements;
 @property(nonatomic, strong) NSString *target;
 @property(nonatomic, strong) NSString *pipeline;
 @property(nonatomic, strong) NSString *firstTexture;
@@ -23,6 +26,7 @@ namespace {
 constexpr unsigned passLimit = 76;
 char passKey, shaderKey;
 std::atomic<bool> waitingForCamera;
+std::atomic<unsigned> detailStage;
 std::atomic<unsigned> passNumber{passLimit};
 std::mutex methodLock;
 Class observedEncoder;
@@ -76,20 +80,32 @@ void SetPipeline(id encoder, SEL selector, id<MTLRenderPipelineState> pipeline) 
     GPMRenderPassInfo *pass = objc_getAssociatedObject(encoder, &passKey);
     if (pass && (!pass.pipeline || pass.inspectDraws))
         pass.pipeline = objc_getAssociatedObject(pipeline, &shaderKey) ?: pipeline.label ?: @"-";
+    if (pass.detailSample)
+        pass.tree = [pass.pipeline hasPrefix:@"Nature/"] && [pass.pipeline localizedCaseInsensitiveContainsString:@"tree"];
     originalPipeline(encoder, selector, pipeline);
 }
 
 void SetTexture(id encoder, SEL selector, id<MTLTexture> texture, NSUInteger slot) {
     GPMRenderPassInfo *pass = objc_getAssociatedObject(encoder, &passKey);
-    if (pass && pass.inspectDraws && slot == 0) pass.firstTexture = Describe(texture);
-    if (pass && texture && pass.bindings++ < 6)
+    if (pass && !pass.detailSample && pass.inspectDraws && slot == 0) pass.firstTexture = Describe(texture);
+    if (pass && !pass.detailSample && texture && pass.bindings++ < 6)
         Log(@"graph texture pass=%u slot=%lu input=%@", pass.index, (unsigned long)slot, Describe(texture));
     originalTexture(encoder, selector, texture, slot);
 }
 
 void LogDraw(id encoder, MTLPrimitiveType primitive, NSUInteger count, NSUInteger instances, bool indexed) {
     GPMRenderPassInfo *pass = objc_getAssociatedObject(encoder, &passKey);
-    if (!pass.inspectDraws || pass.draws++ >= 24) return;
+    if (!pass.inspectDraws) return;
+    if (pass.detailSample) {
+        ++pass.draws;
+        if (pass.tree) {
+            ++pass.treeDraws;
+            pass.treeInstances+=instances;
+            pass.treeElements+=uint64_t(count)*instances;
+        }
+        return;
+    }
+    if (pass.draws++ >= 24) return;
     Log(@"graph draw pass=%u number=%u indexed=%d primitive=%lu count=%lu instances=%lu source0=%@ pipeline=%@",
         pass.index, pass.draws, indexed, (unsigned long)primitive, (unsigned long)count, (unsigned long)instances,
         pass.firstTexture ?: @"-", pass.pipeline ?: @"-");
@@ -129,7 +145,10 @@ void DrawIndexedInstanced(id encoder, SEL selector, MTLPrimitiveType primitive, 
 void EndPass(id encoder, SEL selector) {
     GPMRenderPassInfo *pass = objc_getAssociatedObject(encoder, &passKey);
     if (pass) {
-        Log(@"graph pass=%u output=%@ fragment=%@", pass.index, pass.target, pass.pipeline ?: @"-");
+        if (pass.detailSample) {
+            Log(@"qa trees sample=%u total=%u draws=%llu instances=%llu elements=%llu",
+                pass.detailSample,pass.draws,pass.treeDraws,pass.treeInstances,pass.treeElements);
+        } else Log(@"graph pass=%u output=%@ fragment=%@", pass.index, pass.target, pass.pipeline ?: @"-");
         objc_setAssociatedObject(encoder, &passKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     originalEnd(encoder, selector);
@@ -156,15 +175,28 @@ void RequestDeviceRenderGraph() {
     waitingForCamera = true;
 }
 
+// Compare only direct tree geometry submitted to the main camera G-buffer.
+// Counts exclude shadows, reflections, HUD, and any indirect draws.
+void MeasureTreeDraws(unsigned stage) {
+    detailStage=stage>=101 && stage<=105 ? stage : 0;
+}
+
 void TrackDeviceRenderPass(id<MTLRenderCommandEncoder> encoder, MTLRenderPassDescriptor *descriptor) {
-    if (!encoder || (passNumber >= passLimit && !waitingForCamera)) return;
+    if (!encoder || (passNumber >= passLimit && !waitingForCamera && !detailStage)) return;
     id<MTLTexture> color = descriptor.colorAttachments[0].texture;
+    unsigned sample=0;
+    if (detailStage && color.pixelFormat==MTLPixelFormatBGRA8Unorm &&
+        descriptor.colorAttachments[1].texture.pixelFormat==MTLPixelFormatBGRA8Unorm_sRGB &&
+        descriptor.colorAttachments[2].texture.pixelFormat==MTLPixelFormatBGRA8Unorm_sRGB &&
+        color.width>=600 && [descriptor.depthAttachment.texture.label containsString:@"MainCamera"]) {
+        sample=detailStage.exchange(0);
+    }
     if ([color.label isEqualToString:@"InnerTarget of MainCamera(Clone)"] && waitingForCamera.exchange(false)) {
         passNumber = 0;
         Log(@"graph begin");
     }
-    if (passNumber >= passLimit) return;
-    unsigned index = passNumber++;
+    if (!sample && passNumber >= passLimit) return;
+    unsigned index = sample ? 0 : passNumber++;
     Class type = object_getClass(encoder);
     {
         std::lock_guard guard(methodLock);
@@ -186,7 +218,8 @@ void TrackDeviceRenderPass(id<MTLRenderCommandEncoder> encoder, MTLRenderPassDes
     }
     GPMRenderPassInfo *info = [GPMRenderPassInfo new];
     info.index = index;
-    info.inspectDraws = [color.label isEqualToString:@"CAMetalLayer Display Drawable"] ||
+    info.detailSample=sample;
+    info.inspectDraws = sample || [color.label isEqualToString:@"CAMetalLayer Display Drawable"] ||
         [color.label isEqualToString:@"Context Medium Buffer 2"] ||
         [color.label isEqualToString:@"EASU RT"] || [color.label isEqualToString:@"RCAS RT"];
     info.target = [NSString stringWithFormat:@"%@ load=%lu store=%lu",

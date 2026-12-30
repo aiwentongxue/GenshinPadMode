@@ -1,7 +1,7 @@
 #import "LightingSample.h"
 static atomic_uint measurementStage;
 void GPMMeasureLighting(unsigned stage) {
-    unsigned next=stage>=202 && stage<=205 ? stage : 0;
+    unsigned next=(stage>=202 && stage<=205) || stage==505 ? stage : 0;
     unsigned old=atomic_exchange(&measurementStage,next);
     if (old) GPMWorldLog(@"qa lighting sample=%u no composite",old);
 }
@@ -31,14 +31,25 @@ static void CompareLighting(id<MTLCommandBuffer> buffer,id<MTLTexture> scene,id<
             return;
         }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-            NSUInteger changed=0;
+            NSUInteger changed=0,minX=width,minY=height,maxX=0,maxY=0;
+            NSUInteger columns[8]={0};
             for (NSUInteger y=0;y<height;++y) {
                 const uint32_t *a=(const uint32_t *)((const uint8_t *)before.contents+y*stride);
                 const uint32_t *b=(const uint32_t *)((const uint8_t *)after.contents+y*stride);
-                for (NSUInteger x=0;x<width;++x) changed+=a[x]!=b[x];
+                for (NSUInteger x=0;x<width;++x) {
+                    if (a[x]==b[x]) continue;
+                    ++changed;
+                    ++columns[8*x/width];
+                    minX=MIN(minX,x); minY=MIN(minY,y);
+                    maxX=MAX(maxX,x); maxY=MAX(maxY,y);
+                }
             }
             GPMWorldLog(@"qa lighting sample=%u flags=%u changed=%lu pixels=%lu",stage,effects,
                         (unsigned long)changed,(unsigned long)(width*height));
+            if (changed && (stage==205 || stage==505))
+                GPMWorldLog(@"qa scatter bounds=%lu,%lu..%lu,%lu size=%lux%lu columns=%lu/%lu/%lu/%lu/%lu/%lu/%lu/%lu",
+                    minX,minY,maxX,maxY,width,height,columns[0],columns[1],columns[2],columns[3],
+                    columns[4],columns[5],columns[6],columns[7]);
         });
     }];
 }

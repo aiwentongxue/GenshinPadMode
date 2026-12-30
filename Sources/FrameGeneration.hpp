@@ -7,6 +7,12 @@ namespace PadMode {
 bool SceneSupportsANR();
 bool InterpolationActive();
 bool InterpolationFailed();
+#if defined(GPM_DEVICE_TESTS)
+struct FrameCounts {
+    uint64_t generated, mid, real, dropped, pairs;
+};
+FrameCounts DisplayCounts();
+#endif
 void Interpolate(bool requested);
 void InvalidateHistory();
 void CalibrateClip(float nearZ,float farZ);

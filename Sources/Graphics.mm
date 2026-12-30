@@ -79,7 +79,11 @@ bool spatialProbeDone;
 int preferredFPS;
 bool requestSpatial;
 std::atomic<int> selectedScale;
+std::atomic<uint64_t> validPresentations;
+std::atomic<bool> confirmingScale;
+#if defined(GPM_DEVICE_TESTS)
 std::atomic<uint64_t> scheduledDrawables, presentedDrawables, zeroPresentationTimes;
+#endif
 int testFrameTarget;
 RenderTrial scaleTrial;
 NSString *const scaleTrialKey=@"GPM.RenderTrial";
@@ -87,6 +91,7 @@ bool recoveredScale;
 
 void BeginTrial(int value) {
     scaleTrial.arm(value);
+    confirmingScale=value!=0;
     if (value) [NSUserDefaults.standardUserDefaults setInteger:value forKey:scaleTrialKey];
     else [NSUserDefaults.standardUserDefaults removeObjectForKey:scaleTrialKey];
 }
@@ -348,6 +353,7 @@ void ApplyFPS() {
     RequestDisplayRate();
 }
 
+#if defined(GPM_DEVICE_TESTS)
 struct PresentationSamples {
     std::mutex mutex;
     double start = 0, last = 0;
@@ -383,6 +389,7 @@ struct PresentationSamples {
         intervals.clear();
     }
 } samples;
+#endif
 
 bool IsGameLayer(CAMetalLayer *layer) {
     if (gameLayer == layer) return true;
@@ -414,6 +421,7 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
         if (reportedOutput.exchange(size) != size) {
             Log(@"drawable %lux%lu", texture.width, texture.height);
         }
+#if defined(GPM_DEVICE_TESTS)
         const bool world = sawWorld.load();
         const int targetFPS = currentFPS.load();
         const int scale = selectedScale.load();
@@ -422,8 +430,16 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
             ++presentedDrawables;
             double time = presented.presentedTime;
             if (time <= 0) ++zeroPresentationTimes;
+            else ++validPresentations;
             samples.record(time, world, targetFPS, scale);
         }];
+#else
+        if (confirmingScale.load(std::memory_order_relaxed)) {
+            [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+                if (shown.presentedTime > 0) ++validPresentations;
+            }];
+        }
+#endif
     }
     return drawable;
 }
@@ -608,6 +624,8 @@ void RunDeviceChecks(bool world) {
     static size_t length, revision;
     static uint64_t selectionRevision;
     static SceneSpatialStats priorSpatial;
+    static FrameCounts priorFrames;
+    static double measureAfter;
     static double started, worldSince;
     static bool graphArmed, needHUD;
     static NSString *requestSeen;
@@ -676,11 +694,23 @@ void RunDeviceChecks(bool world) {
         graphArmed = true;
         RequestDeviceRenderGraph();
     }
+    if (started && !measureAfter && now-started>1.5) {
+        // Skip in-flight drawables at the old resolution and new history prime.
+        priorFrames=DisplayCounts();
+        measureAfter=now;
+    }
     if (started && now - started < route[revision].seconds) return;
     if (started) {
         const uint64_t camera = reportedCamera.load();
         const CGSize output = Size(reportedOutput.load());
         const CGSize post = Size(reportedPostProcess.load()), taa = Size(reportedTAA.load());
+        if (measureAfter && now>measureAfter) {
+            const auto counts=DisplayCounts();
+            Log(@"qa output stage=%s seconds=%.3f generated=%llu mid=%llu real=%llu pairs=%llu dropped=%llu thermal=%ld",
+                route[revision].title,now-measureAfter,counts.generated-priorFrames.generated,counts.mid-priorFrames.mid,
+                counts.real-priorFrames.real,counts.pairs-priorFrames.pairs,counts.dropped-priorFrames.dropped,
+                (long)NSProcessInfo.processInfo.thermalState);
+        }
         Log(@"qa stage=%s observed_color=%llux%llu depth=%llux%llu post=%.0fx%.0f taa=%.0fx%.0f drawable=%.0fx%.0f callbacks=%llu/%llu zero_time=%llu",
             route[revision].title, camera >> 48, (camera >> 32) & 0xffff,
             (camera >> 16) & 0xffff, camera & 0xffff, post.width, post.height, taa.width, taa.height,
@@ -713,6 +743,7 @@ void RunDeviceChecks(bool world) {
         }
     }
     started = now;
+    measureAfter=0;
     selectedScale = route[revision].scale;
     testFrameTarget = route[revision].fps;
     const int spatial = route[revision].spatial;
@@ -769,8 +800,9 @@ void RefreshGraphics() {
     if (scaleTrial.scale && !testFrameTarget && world && ownedScale.camera==camera) {
         auto &dims=ownedScale.applied;
         const uint64_t expected=CameraDimensions(dims[0],dims[1],dims[2],dims[3]);
-        if (scaleTrial.confirm(expected,reportedCamera.load(),presentedDrawables.load()-zeroPresentationTimes.load(),
+        if (scaleTrial.confirm(expected,reportedCamera.load(),validPresentations.load(),
                                CACurrentMediaTime())) {
+            confirmingScale=false;
             [NSUserDefaults.standardUserDefaults removeObjectForKey:scaleTrialKey];
             Log(@"render scale confirmed=%d",selectedScale.load());
         }

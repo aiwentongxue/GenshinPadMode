@@ -31,6 +31,7 @@ inline half4 sceneColor(texture2d<half> clean, uint2 p, uint2 grid) {
     // Four bilinear taps weight all nine samples in an exact 3x3 cell
     // equally. Keep the center registered on fractional cells as well.
     float2 delta = max(0.f, 1.f - 1.f / step);
+    delta = mix(delta, 0.25f * step, smoothstep(3.f, 3.5f, step));
     float2 cross = float2(delta.x, -delta.y);
     return (clean.sample(linearPixel, center - delta) + clean.sample(linearPixel, center + delta) +
             clean.sample(linearPixel, center - cross) + clean.sample(linearPixel, center + cross)) * 0.25h;

@@ -42,7 +42,12 @@ inline void *MethodCode(void *method) {
     return method ? static_cast<void **>(method)[GameMembers().methodCodeWord] : nullptr;
 }
 
+#if defined(GPM_DEVICE_TESTS)
 void Log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+#else
+inline void Log(NSString *, ...) NS_FORMAT_FUNCTION(1, 2);
+inline void Log(NSString *, ...) {}
+#endif
 bool IdentifyGame();
 void *FindClass(const char *image, const char *space, const char *name);
 void *FindMethod(void *type, const char *name, int arguments);

@@ -688,10 +688,10 @@ kernel void diffuseScattering(texture2d<float> source [[texture(0)]],
     const bool mushroom = code == MFXSubsurfaceMushroom;
     const bool ice = code == MFXSubsurfaceIce;
     const bool emissive = mushroom || ice;
-    const float width = emissive ? (ice ? 0.36 : 0.70) : (skin ? 0.094 : 0.062);
+    const float width = emissive ? (ice ? 0.36 : 0.70) : (skin ? 0.044 : 0.062);
     const float2 texel = 1.0 / float2(size);
     const float2 radius = clamp(projectedRadius(width, -origin.z, camera), texel * 1.5,
-                                texel * (emissive ? 20.0 : 13.0));
+                                texel * (emissive ? 20.0 : (skin ? 7.0 : 13.0)));
     const float2 axis = vertical ? float2(0, radius.y) : float2(radius.x, 0);
     const float3 base = emissive ? scene.sample(point, uv).rgb : diffuse.sample(point, uv).rgb;
     const float3 center = vertical ? source.read(pixel).rgb : base;
@@ -712,15 +712,24 @@ kernel void diffuseScattering(texture2d<float> source [[texture(0)]],
         const float accept = (1 - smoothstep(0.016, width * 0.8, thickness)) *
             (1 - smoothstep(width, width * 2, length(displacement))) *
             smoothstep(0.10, 0.65, dot(normal, viewNormal(other, camera)));
-        const float3 weight = exp(-phase * phase * falloff) * accept;
         const float4 value = !vertical && emissive ? scene.sample(point, offset) : source.sample(point, offset);
         if (vertical && abs(value.a - profile) > 0.001) continue;
+        // Eyelashes, lips and skin share one profile and sometimes even a
+        // single triangle. Respect painted detail in BOTH axes. Compare the
+        // original diffuse values so the first pass cannot widen an edge.
+        float coverage = accept;
+        if (!emissive) {
+            const float3 otherBase = vertical ? diffuse.sample(point, offset).rgb : value.rgb;
+            const float contrast = length(base - otherBase) / max(0.045, length(base + otherBase));
+            coverage *= 1 - smoothstep(0.12, 0.40, contrast);
+        }
+        const float3 weight = exp(-phase * phase * falloff) * coverage;
         sum += value.rgb * weight;
         total += weight;
     }
     const float3 filtered = sum / total;
     // Keep the crystal's fine surface reflection over its softer internal light.
-    const float strength = ice ? 0.30 : 0.82;
+    const float strength = ice ? 0.30 : skin ? 0.58 : 0.82;
     target.write(half4(half3(vertical ? (filtered - base) * strength : filtered), half(profile)), pixel);
 }
 
@@ -878,7 +887,14 @@ fragment float4 compositeLighting(Quad input [[stage_in]], float4 original [[col
     if (solid && (camera.effects & MFXLightingSubsurface)) {
         const float profile = materialMask.sample(point, input.uv).r;
         const float4 filtered = scattering.sample(point, input.uv);
-        if (profile > 0 && abs(filtered.a - profile) < 0.001) delta += filtered.rgb;
+        if (profile > 0 && abs(filtered.a - profile) < 0.001) {
+            const uint code = uint(round(profile * 255));
+            const bool emissive = code == MFXSubsurfaceIce || code == MFXSubsurfaceMushroom;
+            // Deep ink lines can be dark in the scene but bright in the
+            // diffuse buffer. Keep their contrast after lighting.
+            const float3 limit = 0.14 * max(original.rgb, float3(0.015));
+            delta += emissive ? filtered.rgb : clamp(filtered.rgb, -limit, limit);
+        }
     }
     if (camera.effects & MFXLightingFog)
         delta += compositeFog(input.uv, viewDepth, fog, camera, fogFrame);

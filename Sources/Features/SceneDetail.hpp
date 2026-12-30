@@ -324,6 +324,11 @@ static void SyncCamera(Preset preset) {
     if (!bindings.instanceID) return;
     const auto identity=std::make_pair(int32_t(NativeDomainMap::UInt(Call(bindings.instanceID,camera))),
                                        reinterpret_cast<uintptr_t>(camera));
+    if (diagnosticsEnabled && !identity.first) {
+        static bool reported=false;
+        if (!reported) Log(@"scene_camera missing identity");
+        reported=true;
+    }
     if (!identity.first || (preset==Preset::native && !ranges.count(identity))) return;
     static auto type=FindClass("UnityEngine.CoreModule.dll","UnityEngine","Camera");
     static auto get=TypedMethod(type,"get_viewDistanceRatio","Single",{});
@@ -341,12 +346,32 @@ static void SyncCamera(Preset preset) {
         return;
     }
     float current=read();
+    if (diagnosticsEnabled) {
+        static int last=-1;
+        if (last!=int(preset)) {
+            last=int(preset);
+            auto quality=FindClass("UnityEngine.CoreModule.dll","UnityEngine","QualitySettings");
+            auto distance=Call(TypedMethod(quality,"get_shaderLODDistance","Single",{}),nullptr);
+            auto stats=Call(TypedMethod(type,"get_TreeLeavesStatsEnable","Boolean",{}),camera);
+            Log(@"scene_camera probe preset=%d range=%.4f shaderLOD=%.3f stats=%d",last,current,
+                HasType(distance,"Single") ? UI::Read<float>(distance,16) : -1.f,
+                HasType(stats,"Boolean") ? (int)UI::Read<uint8_t>(stats,16) : -1);
+        }
+    }
     if (!(current>0 && std::isfinite(current))) return;
     CameraRange &state=ranges[identity];
     float next=state.target(current,preset);
     if (!CameraRange::equal(current,next)) {
         void *args[]={&next};
-        if (!VoidCall(set,camera,args)) return;
+        if (!VoidCall(set,camera,args)) {
+            if (diagnosticsEnabled) {
+                static bool reported=false;
+                if (!reported) Log(@"scene_camera rejected %.3f",next);
+                reported=true;
+            }
+            if (!state.applied) ranges.erase(identity);
+            return;
+        }
         auto observed=read();
         state.readBack(observed);
         if (diagnosticsEnabled)

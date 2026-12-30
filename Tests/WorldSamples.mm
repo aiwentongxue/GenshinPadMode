@@ -10,6 +10,7 @@ std::atomic<unsigned> pendingSample;
 }
 void RequestWorldSample(unsigned stage) {
     GPMMeasureLighting(stage);
+    MeasureTreeDraws(stage);
     if (pendingSample.exchange(stage) && !stage) Log(@"qa world sample missed");
 }
 

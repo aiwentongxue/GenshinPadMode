@@ -89,7 +89,9 @@ static char screenKey, inputsKey, owner;
 static thread_local bool publishing;
 static std::atomic<Seq> seq, epoch{1};
 static std::atomic<bool> requested, initialized, failed, visible, verified;
-static std::atomic<Seq> attempts, accepted, missed, shownReal, shownMid, dropped;
+#if defined(GPM_DEVICE_TESTS)
+static std::atomic<Seq> attempts, accepted, missed, shownReal, shownMid, dropped, paired;
+#endif
 static std::mutex generationLock;
 struct Planes { float nearZ,farZ; };
 static std::atomic<Planes> planes{Planes{.03f,1000.f}};
@@ -226,7 +228,9 @@ static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex midd
     if (result != 1)
         return false;
     if (middle != s.intermediate) {
+#if defined(GPM_DEVICE_TESTS)
         ++accepted;
+#endif
         return true;
     }
     auto blit = [b blitCommandEncoder];
@@ -234,17 +238,19 @@ static bool generate(const Packet &packet, CB b, Tex target, Tex scene, Tex midd
         return false;
     [blit copyFromTexture:middle toTexture:target];
     [blit endEncoding];
+#if defined(GPM_DEVICE_TESTS)
     ++accepted;
+#endif
     return true;
 }
 
+#if defined(GPM_DEVICE_TESTS)
 static void track(Draw d, Seq n, Seq stamp, char phase) {
     [d addPresentedHandler:^(id<MTLDrawable> x) {
         const double t=x.presentedTime;
         if (t<=0) ++dropped;
         else if (phase=='I') ++shownMid;
         else ++shownReal;
-#if defined(GPM_DEVICE_TESTS)
         static std::mutex timingLock;
         static double start=0,last=0;
         static Seq lastN, prevStamp, goodPairs;
@@ -261,7 +267,7 @@ static void track(Draw d, Seq n, Seq stamp, char phase) {
         if (t<=0 || t<=last) return;
         if (!start) start=t;
         if (last && count<gaps.size()) gaps[count++]=1000.*(t-last);
-        if (phase=='R' && priorPhase=='I' && n==lastN) ++goodPairs;
+        if (phase=='R' && priorPhase=='I' && n==lastN) { ++goodPairs; ++paired; }
         lastN=n; priorPhase=phase; last=t;
         if ((t-start>=5 || count==gaps.size()) && count>1) {
             std::sort(gaps.begin(),gaps.begin()+count);
@@ -270,9 +276,11 @@ static void track(Draw d, Seq n, Seq stamp, char phase) {
                 dropped.load(),accepted.load(),attempts.load(),missed.load());
             start=t; count=goodPairs=0;
         }
-#endif
     }];
 }
+#else
+static inline void track(Draw, Seq, Seq, char) {}
+#endif
 static void publishReal(const Packet &packet, CB b) {
     Layer l = source;
     if (!l || !packet->valid()) {
@@ -336,7 +344,9 @@ static bool onPresent(CB b,Draw d,double step) {
     GPMFrameInputs *inputs=objc_getAssociatedObject(b,&inputsKey);
     const double ts=inputs.begin;
     if (!inputs || inputs->pair) return false;
+#if defined(GPM_DEVICE_TESTS)
     ++attempts;
+#endif
     bool valid = inputs.taa && inputs.spatial && inputs.clean && matches(inputs.velocity, inputs.z) &&
                  anr::nearSize(extent(inputs.clean), extent(d.texture)) && d.texture.sampleCount == 1 &&
                  !d.texture.framebufferOnly && d.texture.pixelFormat == outputFormat &&
@@ -378,7 +388,9 @@ static bool onPresent(CB b,Draw d,double step) {
             break;
         }
     if (!slot) {
+#if defined(GPM_DEVICE_TESTS)
         ++missed;
+#endif
         return false;
     }
     auto packet = std::make_shared<Frame>(slot, n, ts);
@@ -509,6 +521,11 @@ namespace PadMode {
 bool SceneSupportsANR() { return verified && !failed; }
 bool InterpolationActive() { return active() && visible; }
 bool InterpolationFailed() { return failed; }
+#if defined(GPM_DEVICE_TESTS)
+FrameCounts DisplayCounts() {
+    return {accepted.load(),shownMid.load(),shownReal.load(),dropped.load(),paired.load()};
+}
+#endif
 void Interpolate(bool value) {
     if (requested.exchange(value)!=value) {
         DisplayCadence(value);
@@ -614,6 +631,9 @@ namespace PadMode {
 bool SceneSupportsANR() { return false; }
 bool InterpolationActive() { return false; }
 bool InterpolationFailed() { return false; }
+#if defined(GPM_DEVICE_TESTS)
+FrameCounts DisplayCounts() { return {}; }
+#endif
 void Interpolate(bool) {}
 void InvalidateHistory() {}
 void CalibrateClip(float,float) {}

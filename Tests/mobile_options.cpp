@@ -172,5 +172,16 @@ int main() {
     assert(!transition.takeShortFade(4.1,.5,1,.5,0));
     assert(!transition.takeMapClose(2,4.13,.5));
     assert(transition.takeMapClose(1,4.15,.5));
-    static_assert(anr::solverSize({2736,1260})==anr::Extent{912,420});
+    static_assert(anr::solverSize({2736,1260})==anr::Extent{784,360});
+    static_assert(anr::solverSize({2732,2048})==anr::Extent{911,683});
+    static_assert(anr::solverSize({1280,720})==anr::Extent{640,360});
+    for (unsigned shortSide=1080;shortSide<=1440;++shortSide) {
+        const unsigned width=shortSide*217/100;
+        const auto grid=anr::solverSize({width,shortSide});
+        assert(grid.width%8==0 && grid.height%8==0);
+        assert(grid.height>=360 && grid.width>=640);
+        assert(2*width<=7*grid.width && 2*shortSide<=7*grid.height);
+        assert(grid.width*shortSide>=grid.height*width &&
+               grid.width*shortSide-grid.height*width<8*shortSide);
+    }
 }

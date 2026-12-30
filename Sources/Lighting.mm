@@ -7,11 +7,15 @@
 // Lighting runs only between the verified, completed deferred pass and the
 // next pass in the same command buffer. Keep the native Spatial path intact.
 extern "C" void GPMWorldLog(NSString *format,...) {
+#if defined(GPM_DEVICE_TESTS)
     va_list args;
     va_start(args,format);
     NSString *line=[[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     PadMode::Log(@"%@",line);
+#else
+    (void)format;
+#endif
 }
 namespace PadMode {
 namespace {
