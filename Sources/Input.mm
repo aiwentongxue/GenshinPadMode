@@ -1,3 +1,4 @@
+#import "Options.hpp"
 #import "Game.hpp"
 #import "InputState.hpp"
 #import <GameController/GameController.h>
@@ -33,8 +34,9 @@ bool loadingScreenVisible;
 double nextLoadingScan;
 double watchLoadingUntil;
 bool enteredWorld;
-bool foreground;
-bool textInput;
+std::atomic<bool> foreground;
+ShortcutState quickKeys;
+std::atomic<bool> textInput;
 bool requestLock;
 double nextPointerRetry;
 PointerUse pointerUse = PointerUse::System;
@@ -296,7 +298,7 @@ void UpdatePointerRequest() {
         if (next == PointerUse::System && liveMode == InputMode::KeyboardMouse) {
             UIWindow *window = GameWindow();
             Log(@"pointer system foreground=%d text_input=%d key_window=%d native_panel=%d mouse=%d",
-                foreground, textInput, window.isKeyWindow, window.rootViewController.presentedViewController != nil,
+                foreground.load(), textInput.load(), window.isKeyWindow, window.rootViewController.presentedViewController != nil,
                 HasDesktopMouse());
         }
     }
@@ -438,15 +440,42 @@ const char *NativeMouseGestureTarget() {
     return StartsMaterialSelection(x, y) ? "materials" : nullptr;
 }
 
+// UIPresses and GCKeyboard can describe the same switch. Ownership is
+// resolved here, before either path can change the current device layout.
+bool QuickKey(int key, bool down, unsigned source, bool modified) {
+    auto action = ActionForKey(key);
+    if (!Mainland73() || action==QuickAction::None) return false;
+    bool allowed = foreground && !textInput && enteredWorld && !modified &&
+        !GameWindow().rootViewController.presentedViewController;
+    if (allowed && source==2) {
+        std::lock_guard guard(stateLock);
+        for (int modifier=303; modifier<=310; ++modifier)
+            if (state.physical[modifier]) allowed=false;
+    }
+    if (quickKeys.update(action,down,source,CACurrentMediaTime(),allowed)) {
+        const bool result=RunQuickAction(action);
+        if (result || !modified) ShowActionResult(action,result);
+        Log(@"quick key=%d mode=%d handled=%d",key,static_cast<int>(liveMode.load()),result);
+    }
+    return allowed;
+}
+
 bool HandleKeyboardEvent(UIPressesEvent *event) {
     static bool ownsEscape;
-    bool handledEscape = false, otherPresses = false;
+    bool handledEscape = false, handledQuick = false, otherPresses = false;
     for (UIPress *press in event.allPresses) {
         if (press.phase == UIPressPhaseStationary) continue;
         UIKey *uiKey = press.key;
         const int key = uiKey ? UnityKey(static_cast<int>(uiKey.keyCode)) : 0;
         const bool began = press.phase == UIPressPhaseBegan;
         const bool ended = press.phase == UIPressPhaseEnded || press.phase == UIPressPhaseCancelled;
+        if (Mainland73() && ActionForKey(key)!=QuickAction::None) {
+            constexpr UIKeyModifierFlags flags = UIKeyModifierCommand | UIKeyModifierControl |
+                UIKeyModifierShift | UIKeyModifierAlternate;
+            if ((began || ended) && QuickKey(key,began,1,(uiKey.modifierFlags & flags)!=0)) handledQuick=true;
+            else otherPresses=true;
+            continue;
+        }
         if (foreground && !textInput && (began || ended)) KeyboardButton(key, began);
         if (key != 27) {
             otherPresses = true;
@@ -461,8 +490,8 @@ bool HandleKeyboardEvent(UIPressesEvent *event) {
         else otherPresses = true;
         if (ended) ownsEscape = false;
     }
-    const bool consumed = handledEscape && !otherPresses;
-    if (consumed) Log(@"game escape UIKit event consumed");
+    const bool consumed = (handledEscape || handledQuick) && !otherPresses;
+    if (consumed && handledEscape) Log(@"game escape UIKit event consumed");
     return consumed;
 }
 
@@ -635,7 +664,12 @@ void AttachKeyboard(GCKeyboard *keyboard) {
     keyboard.handlerQueue = dispatch_get_main_queue();
     keyboard.keyboardInput.keyChangedHandler =
         ^(GCKeyboardInput *, GCControllerButtonInput *, GCKeyCode key, BOOL down) {
-            KeyboardButton(UnityKey(static_cast<int>(key)), down);
+            const int code=UnityKey(static_cast<int>(key));
+            if (Mainland73() && ActionForKey(code)!=QuickAction::None) {
+                QuickKey(code,down,2,false);
+                return;
+            }
+            KeyboardButton(code, down);
         };
     Log(@"keyboard connected");
 }
@@ -730,7 +764,7 @@ void NativeInputUpdate(char *manager) {
     if (nativeFrames++ == 0) Log(@"native input update main_thread=%d", NSThread.isMainThread);
     const auto setKey = GameAddress<void (*)(void *, int, bool)>(GameSymbol::SetKey);
     std::vector<std::pair<int, bool>> edges;
-    bool desktop, zero, position;
+    bool desktop, zero, position, fHeld, spaceHeld;
     int width, height;
     int interactionStep = 0;
     float x, y, dx, dy, sx, sy;
@@ -738,6 +772,8 @@ void NativeInputUpdate(char *manager) {
         std::lock_guard guard(stateLock);
         desktop = deliverDesktopInput;
         edges = state.takeFrameEdges(desktop);
+        fHeld = state.physical['f'];
+        spaceHeld = state.physical[32];
         zero = std::exchange(needsZero, false);
         position = desktop && state.hasPosition;
         width = unityWidth;
@@ -765,6 +801,7 @@ void NativeInputUpdate(char *manager) {
         *reinterpret_cast<float *>(manager + 0xD4) = y * height;
     };
     setPosition();
+    DialogueInput(manager, foreground && !textInput, fHeld, spaceHeld);
     GPMOriginalInputUpdate(manager);
     setPosition();
     if (interactionStep) {
@@ -804,6 +841,10 @@ bool MousePresent() {
 }
 
 void DeviceRemoved(NSNotification *event) {
+    if ([event.name isEqualToString:GCKeyboardDidDisconnectNotification]) {
+        quickKeys = {};
+        StopDialogue();
+    }
     RefreshDevices();
     {
         std::lock_guard guard(stateLock);
@@ -1110,6 +1151,8 @@ void StartInput() {
         [center addObserverForName:event object:nil queue:main usingBlock:^(NSNotification *n) { DeviceRemoved(n); }];
     [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:main usingBlock:^(NSNotification *) {
         foreground = false;
+        quickKeys = {};
+        StopDialogue();
         ClearInput();
         for (int key = 323; key <= 325; ++key) MouseButton(key, false, MouseSource::UIKit);
         UpdatePointerRequest();
@@ -1122,6 +1165,8 @@ void StartInput() {
     }];
     [center addObserverForName:UIKeyboardWillShowNotification object:nil queue:main usingBlock:^(NSNotification *) {
         textInput = true;
+        quickKeys = {};
+        StopDialogue();
         ClearInput();
         UpdatePointerRequest();
     }];

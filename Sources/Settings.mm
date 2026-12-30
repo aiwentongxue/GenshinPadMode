@@ -7,6 +7,7 @@ constexpr CGFloat buttonSize = 44;
 constexpr CGFloat buttonMargin = 14;
 NSString *const positionKey = @"GPM.SettingsPosition";
 NSString *SettingsTitle(UIView *view) {
+    if (PadMode::Mainland73()) return @"Paimonia 设置";
     return view.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone ?
         @"图像设置" : @"iPad 图像设置";
 }
@@ -122,6 +123,10 @@ NSString *SettingsTitle(UIView *view) {
 - (void)open {
     UIViewController *root = PadMode::GameWindow().rootViewController;
     if (!root || root.presentedViewController) return;
+    if (PadMode::Mainland73()) {
+        PadMode::PresentMobileSettings(root);
+        return;
+    }
     UIAlertController *panel = [UIAlertController alertControllerWithTitle:SettingsTitle(self.button.superview)
         message:PadMode::Diagnostics() preferredStyle:UIAlertControllerStyleActionSheet];
     UIAlertAction *scale = [UIAlertAction actionWithTitle:@"渲染精度…" style:UIAlertActionStyleDefault

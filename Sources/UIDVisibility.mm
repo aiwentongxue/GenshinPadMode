@@ -1,3 +1,4 @@
+#import "Options.hpp"
 #import "Game.hpp"
 #import <QuartzCore/QuartzCore.h>
 #include <algorithm>
@@ -84,6 +85,7 @@ void UpdateUIDVisibility() {
 }
 
 void RenderCanvas(void *method) {
+    BeforeCanvas();
     UpdateUIDVisibility();
     GPMOriginalUIDCanvas(method);
 }
@@ -108,6 +110,7 @@ void SetUIDHidden(bool hidden) {
     hidesUID = hidden;
     [NSUserDefaults.standardUserDefaults setBool:hidden forKey:preference];
     nextRestore = 0;
+    BeforeCanvas();
     UpdateUIDVisibility();
 }
 

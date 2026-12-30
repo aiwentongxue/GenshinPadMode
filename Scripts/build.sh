@@ -28,6 +28,9 @@ if [[ -n "${GPM_ANR_MODEL:-}" ]]; then
     xcrun --sdk iphoneos metal -target air64-apple-ios26.0 -std=metal3.1 -O2 \
         -c "$vendor/anr_helpers.metal" -o "$stage/anr.air"
     xcrun --sdk iphoneos metallib "$stage/anr.air" -o "$framework/ANR/anr_helpers_ui_v2.metallib"
+    xcrun --sdk iphoneos metal -target air64-apple-ios26.0 -std=metal3.1 -O2 \
+        -c "$root/Sources/ANR/Compose.metal" -o "$stage/compose.air"
+    xcrun --sdk iphoneos metallib "$stage/compose.air" -o "$framework/ANR/Compose.metallib"
     cp "$vendor/NOTICE.md" "$framework/ANR/NOTICE.md"
 fi
 diagnostics=()
@@ -40,7 +43,7 @@ xcrun --sdk iphoneos clang++ -target arm64-apple-ios16.0 -isysroot "$sdk" \
     -dynamiclib -install_name '@rpath/GenshinPadMode.framework/GenshinPadMode' \
     -framework Foundation -framework UIKit -framework GameController -framework CoreGraphics \
     -framework Metal -framework MetalFX -framework QuartzCore \
-    "$root"/Sources/*.mm "$root/Sources/OriginalInput.s" -o "$framework/GenshinPadMode"
+    "$root"/Sources/*.mm "$root/Sources/OriginalInput.s" "$stage/MobileOriginals.s" -o "$framework/GenshinPadMode"
 
 plutil -lint "$framework/Info.plist"
 xcrun vtool -show-build "$framework/GenshinPadMode"

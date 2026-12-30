@@ -1,6 +1,6 @@
 """Match the native iOS layouts used by the Framework and package builder."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import mmap
@@ -12,6 +12,7 @@ import uuid
 
 
 MANIFEST = Path(__file__).resolve().parents[1] / "Profiles/Layouts.json"
+MOBILE = MANIFEST.with_name("Mobile1277.json")
 FINGERPRINT_BYTES = 96
 HOOK_SIZE = 16
 IOS_PLATFORM = 2
@@ -28,6 +29,19 @@ class Layout:
     managed: dict
     digest: str
     relocation: int = 0
+    extras: dict = field(default_factory=dict)
+
+    def callbacks(self, hooks):
+        return [(symbol, self.code[symbol]) for symbol in hooks] + [
+            (name, int(binding[0], 16)) for name, binding in self.extras.get("hooks", {}).items()
+        ]
+
+    def addresses(self):
+        return {
+            **self.code, **self.data,
+            **{k: int(v[0], 16) for k,v in self.extras.get("hooks", {}).items()},
+            **{k: int(v, 16) for kind in ("code", "data") for k,v in self.extras.get(kind, {}).items()},
+        }
 
 
 @dataclass
@@ -41,19 +55,33 @@ class Layouts:
     def load(cls):
         raw = MANIFEST.read_bytes()
         document = json.loads(raw)
+        raw_mobile = MOBILE.read_bytes()
+        mobile = json.loads(raw_mobile)
 
         def column(key, index):
             return {name: int(values[index], 16) for name, values in document[key].items()}
 
         entries = tuple(
             Layout(entry["id"], column("code", index), column("data", index),
-                   column("managed", index), entry["codeDigest"])
+                   column("managed", index), entry["codeDigest"],
+                   extras=mobile if mobile["layout"] == entry["id"] else {})
             for index, entry in enumerate(document["layouts"])
         )
+        if sum(bool(e.extras) for e in entries) != 1:
+            raise ValueError("Mobile profile must bind to exactly one client.")
+        for entry in entries:
+            hooks = entry.callbacks(document["hookOrder"])
+            targets = sorted(address for _,address in hooks)
+            if any(v % 4 for v in targets) or any(b - a < HOOK_SIZE for a,b in zip(targets, targets[1:])):
+                raise ValueError("Unaligned or overlapping entry points.")
+            expected = len(entry.code) + len(entry.data) + sum(
+                len(entry.extras.get(k, {})) for k in ("code", "data", "hooks"))
+            if len(entry.addresses()) != expected:
+                raise ValueError("Duplicate layout symbol.")
         anchor = document["relocationAnchor"]
         instructions = [int(word, 16) for word in anchor["instructions"]]
         signature = struct.pack(f"<{len(instructions)}I", *instructions)
-        return cls(entries, tuple(document["hookOrder"]), hashlib.sha256(raw).hexdigest(),
+        return cls(entries, tuple(document["hookOrder"]), hashlib.sha256(raw + raw_mobile).hexdigest(),
                    (anchor["symbol"], signature))
 
 
@@ -172,7 +200,10 @@ class Image:
 
 def fingerprint_matches(stream, image, layout, hook_count):
     try:
-        image.validate_data(layout.data, hook_count)
+        extras = layout.extras
+        extra_hooks = extras.get("hooks", {})
+        extra_data = {k:int(v,16) for k,v in extras.get("data",{}).items()}
+        image.validate_data({**layout.data, **extra_data}, hook_count + len(extra_hooks))
         digest = hashlib.sha256()
         for address in layout.code.values():
             stream.seek(image.code_offset(address, FINGERPRINT_BYTES))
@@ -180,7 +211,25 @@ def fingerprint_matches(stream, image, layout, hook_count):
             if len(blob) != FINGERPRINT_BYTES:
                 return False
             digest.update(blob)
-        return digest.hexdigest() == layout.digest
+        if digest.hexdigest() != layout.digest:
+            return False
+        if not extras:
+            return True
+        # Optional features use exact, non-relocated 1277 routines. Check both
+        # their original entries and a separate fingerprint for the full set.
+        if layout.relocation or str(image.uuid) != extras["uuid"]:
+            return False
+        digest = hashlib.sha256()
+        for binding in [*extra_hooks.values(), *([value] for value in extras["code"].values())]:
+            address = int(binding[0], 16)
+            stream.seek(image.code_offset(address, FINGERPRINT_BYTES))
+            code = stream.read(FINGERPRINT_BYTES)
+            if len(code) != FINGERPRINT_BYTES:
+                return False
+            if len(binding)>1 and code[:HOOK_SIZE] != struct.pack("<4I", *(int(w,16) for w in binding[1:])):
+                return False
+            digest.update(code)
+        return digest.hexdigest() == extras["digest"]
     except ValueError:
         return False
 
@@ -202,6 +251,8 @@ def relocated_layouts(stream, image, layouts):
             while position != -1:
                 address = section.address + position - section.offset
                 for layout in layouts.entries:
+                    if layout.extras:
+                        continue
                     delta = address - layout.code[symbol]
                     # ADRP encodes a page-relative address. A full-page move keeps
                     # both its immediate and the following in-page offset valid.
@@ -232,7 +283,10 @@ def match_layout(executable, layouts):
 def write_build_inputs(header, plist_template, output_plist):
     layouts = Layouts.load()
     first = layouts.entries[0]
-    symbols = tuple(first.code) + tuple(first.data)
+    mobile = next(entry for entry in layouts.entries if entry.extras)
+    symbols = tuple(mobile.addresses())
+    extra_hooks = mobile.extras["hooks"]
+    all_hooks = layouts.hooks + tuple(extra_hooks)
     fields = tuple(first.managed)
     lines = [
         "// Generated from Profiles/Layouts.json.",
@@ -246,7 +300,7 @@ def write_build_inputs(header, plist_template, output_plist):
         "    Count",
         "};",
         "enum class GameHook : size_t {",
-        *(f"    {name}," for name in layouts.hooks),
+        *(f"    {name}," for name in all_hooks),
         "    Count",
         "};",
         "struct ManagedLayout {",
@@ -260,11 +314,11 @@ def write_build_inputs(header, plist_template, output_plist):
         "inline constexpr GameLayout gameLayouts[] = {",
     ]
     for layout in layouts.entries:
-        addresses = {**layout.code, **layout.data}
+        addresses = layout.addresses()
         lines.extend([
             f'    {{"{layout.name}",',
             "     {" + ",\n      ".join(
-                ", ".join(f"{addresses[name]:#x}" for name in symbols[index:index + 6])
+                ", ".join(f"{addresses.get(name, 0):#x}" for name in symbols[index:index + 6])
                 for index in range(0, len(symbols), 6)
             ) + "},",
             "     {" + ", ".join(str(layout.managed[name]) for name in fields) + "}},",
@@ -272,7 +326,16 @@ def write_build_inputs(header, plist_template, output_plist):
     lines.extend([
         "};",
         "inline constexpr GameSymbol gameHookSymbols[] = {",
-        *(f"    GameSymbol::{name}," for name in layouts.hooks),
+        *(f"    GameSymbol::{name}," for name in all_hooks),
+        "};",
+        f"inline constexpr size_t CoreHookCount = {len(layouts.hooks)};",
+        f"inline constexpr size_t MobileHookCount = {len(extra_hooks)};",
+        "inline constexpr uint32_t mobileOriginalWords[][4] = {",
+        *("    {" + ", ".join(values[1:]) + "}," for values in extra_hooks.values()),
+        "};",
+        *(f'extern "C" void GPMResume{name}();' for name in extra_hooks),
+        "inline constexpr void (*mobileOriginals[])() = {",
+        *(f"    GPMResume{name}," for name in extra_hooks),
         "};",
         f"inline constexpr unsigned GameHookSize = {HOOK_SIZE};",
         f"inline constexpr uintptr_t AddressPageSize = {ADRP_PAGE_SIZE};",
@@ -280,9 +343,39 @@ def write_build_inputs(header, plist_template, output_plist):
         "}  // namespace PadMode",
     ])
     header.write_text("\n".join(lines) + "\n")
+    write_originals(extra_hooks, header.with_name("MobileOriginals.s"))
     info = plistlib.loads(plist_template.read_bytes())
     info[FRAMEWORK_PROFILE_KEY] = layouts.manifest_digest
     output_plist.write_bytes(plistlib.dumps(info))
+
+
+def write_originals(hooks, destination):
+    """Build static, signed continuations. No executable pages change at runtime."""
+    lines = [".text", ".p2align 2"]
+    def resume(symbol, index=0):
+        lines.extend([f"    adrp x16, _{symbol}@PAGE", f"    add x16, x16, _{symbol}@PAGEOFF",
+                      f"    ldr x16, [x16, #{8 * index}]", "    br x16"])
+    for index, (name, binding) in enumerate(hooks.items()):
+        lines.extend([f".globl _GPMResume{name}", f".private_extern _GPMResume{name}", f"_GPMResume{name}:"])
+        if name == "FadeChoice":
+            if binding[1:] != ["0x397c7e69","0x36000469","0x397c8a69","0x36000829"]:
+                raise ValueError("Unknown camera visibility branch.")
+            lines += ["    ldrb w9, [x19, #0xf1f]", "    adrp x16, _gpmVisibleCharacter@PAGE",
+                      "    ldrb w16, [x16, _gpmVisibleCharacter@PAGEOFF]", "    cbnz w16, LVisible",
+                      "    tbz w9, #0, LVisible", "    ldrb w9, [x19, #0xf22]", "    tbz w9, #0, LAlternate"]
+            resume("gpmResume", index)
+            lines.append("LVisible:")
+            resume("gpmFadePaths")
+            lines.append("LAlternate:")
+            resume("gpmFadePaths", 1)
+        else:
+            # Admit only the register and stack instructions used by the verified prologues.
+            for word in map(lambda x: int(x,16), binding[1:]):
+                if not (word >> 24 in (0xa9, 0x6d, 0x91, 0xd1, 0xaa)):
+                    raise ValueError(f"{name} needs an explicit relocation.")
+            lines.append("    .long " + ", ".join(binding[1:]))
+            resume("gpmResume", index)
+    destination.write_text("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

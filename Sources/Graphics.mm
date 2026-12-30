@@ -1,4 +1,8 @@
 #import "Game.hpp"
+#import "RenderTrial.hpp"
+#import "FrameGeneration.hpp"
+#import <os/proc.h>
+#import <mach/mach.h>
 #import "ANRProvider.hpp"
 #import "SceneSpatial.hpp"
 #import <Metal/Metal.h>
@@ -71,6 +75,15 @@ bool requestSpatial;
 std::atomic<int> selectedScale;
 std::atomic<uint64_t> scheduledDrawables, presentedDrawables, zeroPresentationTimes;
 int testFrameTarget;
+RenderTrial scaleTrial;
+NSString *const scaleTrialKey=@"GPM.RenderTrial";
+bool recoveredScale;
+
+void BeginTrial(int value) {
+    scaleTrial.arm(value);
+    if (value) [NSUserDefaults.standardUserDefaults setInteger:value forKey:scaleTrialKey];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:scaleTrialKey];
+}
 #if defined(GPM_DEVICE_TESTS)
 uint64_t userGraphicsRevision;
 std::atomic<uint64_t> reportedPostProcess, reportedTAA;
@@ -378,7 +391,9 @@ void SetDrawableSize(CAMetalLayer *layer, SEL selector, CGSize size) {
 }
 
 id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
+    if (PreparingSecondDrawable()) return originalNextDrawable(layer,selector);
     bool game = IsGameLayer(layer);
+    if (game) PrepareInterpolation(layer);
     const auto target = requestedOutput.load();
     if (game && target && Dimensions(layer.drawableSize) != target)
         originalSetDrawableSize(layer, @selector(setDrawableSize:), Size(target));
@@ -386,6 +401,7 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
     if (game && drawable) {
         id<MTLTexture> texture = drawable.texture;
         MarkSceneDrawable(texture);
+        MarkInterpolationDrawable(drawable);
         uint64_t size = Dimensions(CGSizeMake(texture.width, texture.height));
         if (reportedOutput.exchange(size) != size) {
             Log(@"drawable %lux%lu", texture.width, texture.height);
@@ -405,6 +421,7 @@ id<CAMetalDrawable> NextDrawable(CAMetalLayer *layer, SEL selector) {
 }
 
 id<MTLRenderCommandEncoder> RenderEncoder(id buffer, SEL selector, MTLRenderPassDescriptor *pass) {
+    pass=InterpolationPass(buffer,pass,sawWorld.load());
     id<MTLTexture> color = pass.colorAttachments[0].texture;
     NSString *label = color.label;
 #if defined(GPM_DEVICE_TESTS)
@@ -452,9 +469,12 @@ void EncodeSpatial(id<MTLFXSpatialScaler> scaler, SEL selector, id<MTLCommandBuf
     if (![scaler.outputTexture.label isEqualToString:sceneSpatialLabel] && sawWorld.load()) {
         nativeSpatialCompletion = CACurrentMediaTime();
         ObserveNativeSpatial();
-        if (!spatialEncoded.exchange(true))
+        static std::atomic<uint64_t> lastInput;
+        auto dims=Dimensions(CGSizeMake(scaler.colorTexture.width,scaler.colorTexture.height));
+        if (!spatialEncoded.exchange(true) || dims!=lastInput)
             Log(@"spatial game native input=%lux%lu output=%lux%lu", scaler.colorTexture.width,
                 scaler.colorTexture.height, scaler.outputTexture.width, scaler.outputTexture.height);
+        lastInput=dims;
     }
     originalSpatialEncode(scaler, selector, buffer);
 }
@@ -553,9 +573,6 @@ void ReportGPUStage(const char *stage) {
 }
 
 void RunDeviceChecks(bool world) {
-    static const bool enabled =
-        [NSProcessInfo.processInfo.environment[@"GPM_DEVICE_CHECKS"] isEqualToString:@"1"];
-    if (!enabled) return;
     struct Stage { int scale; int fps; double seconds; const char *title; int spatial = -1; };
     static constexpr Stage scalesRoute[] = {
         {0, 60, 7, "default"}, {50, 60, 7, "0.5"}, {60, 60, 7, "0.6"}, {70, 60, 7, "0.7"},
@@ -598,6 +615,7 @@ void RunDeviceChecks(bool world) {
     NSString *command = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nullptr];
     if (command.length && command.length < 120 && ![command isEqualToString:requestSeen]) {
         requestSeen = command;
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         if (route) {
             restoreChoices();
             ReportGPUStage("replaced");
@@ -696,6 +714,17 @@ void RunDeviceChecks(bool world) {
 
 void RefreshGraphics() {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+#if defined(GPM_DEVICE_TESTS)
+    static CFTimeInterval sampleAt;
+    if (CACurrentMediaTime() > sampleAt) {
+        sampleAt = CACurrentMediaTime() + 5;
+        task_vm_info_data_t stats{};
+        mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+        if (task_info(mach_task_self(),TASK_VM_INFO,(task_info_t)&stats,&n)==KERN_SUCCESS)
+            Log(@"memory available=%llu footprint=%llu thermal=%ld", (unsigned long long)(os_proc_available_memory()>>20),
+                (unsigned long long)(stats.phys_footprint>>20), (long)NSProcessInfo.processInfo.thermalState);
+    }
+#endif
     if (!gameLayer) TrackRenderView(GameWindow().rootViewController.view);
     CGSize output = NativeOutput();
     if (output.width > 0 && output.height > 0) {
@@ -717,7 +746,17 @@ void RefreshGraphics() {
 #endif
     if (graphicsReady) UpdateGraphicsOptions();
     if (graphicsReady && world) ApplyScale(camera);
+    if (scaleTrial.scale && !testFrameTarget && world && ownedScale.camera==camera) {
+        auto &dims=ownedScale.applied;
+        const uint64_t expected=CameraDimensions(dims[0],dims[1],dims[2],dims[3]);
+        if (scaleTrial.confirm(expected,reportedCamera.load(),presentedDrawables.load()-zeroPresentationTimes.load(),
+                               CACurrentMediaTime())) {
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:scaleTrialKey];
+            Log(@"render scale confirmed=%d",selectedScale.load());
+        }
+    } else if (scaleTrial.scale) scaleTrial.started=-1;
     ApplyFPS();
+    UpdateFrameConditions(world,currentFPS.load());
 }
 
 }  // namespace
@@ -733,6 +772,8 @@ void InitializeGraphics() {
 
 void SetRenderScale(int percentage) {
     if (!ValidScale(percentage)) return;
+    recoveredScale=false;
+    if (selectedScale!=percentage || !percentage) BeginTrial(percentage);
     selectedScale = percentage;
     [NSUserDefaults.standardUserDefaults setInteger:percentage forKey:@"GPM.RenderScalePercent"];
 #if defined(GPM_DEVICE_TESTS)
@@ -756,7 +797,7 @@ void SetFrameRate(int target) {
 int FrameRate() { return preferredFPS; }
 bool CanRequest120() { return GameWindow().screen.maximumFramesPerSecond >= 120; }
 void SetSpatial(bool enabled) {
-    if (!SpatialAvailable()) return;
+    if (enabled && !SpatialAvailable()) return;
     requestSpatial = enabled;
     [NSUserDefaults.standardUserDefaults setBool:requestSpatial forKey:@"GPM.Spatial"];
     spatialEncoded = false;
@@ -778,12 +819,21 @@ NSString *Diagnostics() {
         SceneSpatialActive() ? @"游戏画面已启用" : SceneSpatialFailed() ? @"使用游戏原生缩放" :
         spatialEncoded ? @"游戏原生路径已启用" : !requestSpatial ? @"关闭" :
         RenderScale() == 100 ? @"原生尺寸无需放大" : @"等待游戏画面";
-    return [NSString stringWithFormat:@"输出 %.0f×%.0f\n主相机 %llu×%llu\nMetalFX Spatial %@",
-        drawable.width, drawable.height, scene >> 48, (scene >> 32) & 0xffff, spatial];
+    return [NSString stringWithFormat:@"输出 %.0f×%.0f  ·  主相机 %llu×%llu\nMetalFX Spatial %@%@",
+        drawable.width, drawable.height, scene >> 48, (scene >> 32) & 0xffff, spatial,
+        recoveredScale ? @"\n上次切换未完成，已恢复游戏默认精度。" : @""];
 }
 
 void StartGraphics() {
     selectedScale = SavedScale();
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    if (selectedScale && [defaults integerForKey:scaleTrialKey]==selectedScale) {
+        recoveredScale=true;
+        selectedScale=0;
+        [defaults setInteger:0 forKey:@"GPM.RenderScalePercent"];
+        Log(@"unconfirmed scale, restored the game default");
+    }
+    [defaults removeObjectForKey:scaleTrialKey];
     preferredFPS = 0;
     requestSpatial = false;
     Method create = class_getClassMethod(CADisplayLink.class, @selector(displayLinkWithTarget:selector:));
@@ -799,9 +849,9 @@ void StartGraphics() {
     }
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     ConfigureANR(device);
+    ConfigureFrameMenu();
 #if defined(GPM_DEVICE_TESTS)
-    if ([NSProcessInfo.processInfo.environment[@"GPM_DEVICE_CHECKS"] isEqualToString:@"1"])
-        InstallDeviceRenderGraph(device);
+    InstallDeviceRenderGraph(device);
 #endif
     Class command = object_getClass([[device newCommandQueue] commandBuffer]);
     method = class_getInstanceMethod(command, @selector(renderCommandEncoderWithDescriptor:));

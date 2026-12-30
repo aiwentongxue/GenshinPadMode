@@ -1,0 +1,20 @@
+#pragma once
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+
+namespace PadMode {
+bool SceneSupportsANR();
+bool InterpolationActive();
+bool InterpolationFailed();
+void Interpolate(bool requested);
+void InvalidateHistory();
+void CalibrateClip(float nearZ,float farZ);
+bool PreparingSecondDrawable();
+void PrepareInterpolation(CAMetalLayer *layer);
+void MarkInterpolationDrawable(id<CAMetalDrawable> drawable);
+MTLRenderPassDescriptor *InterpolationPass(id<MTLCommandBuffer> buffer,MTLRenderPassDescriptor *pass,bool world);
+bool ANRChosen();
+void ConfigureFrameMenu();
+NSString *FrameMenuStatus();
+void UpdateFrameConditions(bool world,int gameFPS);
+} // namespace PadMode

@@ -1,3 +1,4 @@
+#import "Options.hpp"
 #import "Game.hpp"
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
@@ -39,6 +40,7 @@ static bool HasExpectedDispatchers(const GameLayout &layout, uintptr_t slide,
     const auto slots = layout.addresses[static_cast<size_t>(GameSymbol::InputSlots)];
     for (size_t index = 0; index < std::size(gameHookSymbols); ++index) {
         const auto entry = layout.addresses[static_cast<size_t>(gameHookSymbols[index])];
+        if (!entry && index >= CoreHookCount && layout.managed.revision != 73) continue;
         if (entry < text->vmaddr || entry - text->vmaddr > text->vmsize - GameHookSize)
             return false;
         const auto slot = slots + index * sizeof(void *);
@@ -91,7 +93,9 @@ bool IdentifyGame() {
         if (CFGetTypeID(number) != CFNumberGetTypeID() || CFNumberIsFloatType(number) ||
             !CFNumberGetValue(number, kCFNumberSInt64Type, &delta) ||
             delta % static_cast<int64_t>(AddressPageSize)) return false;
+        if (resolved.managed.revision == 73 && delta) return false;
         for (auto &address : resolved.addresses) {
+            if (!address) continue;
             if (__builtin_add_overflow(address, delta, &address)) return false;
         }
     }
@@ -308,6 +312,7 @@ __attribute__((constructor)) static void LoadPadMode() {
     @autoreleasepool {
         supportedGame = IdentifyGame();
         if (!supportedGame) return;
+        InitializeMobileBindings();
         InitializeInput();
         InitializeDeviceMenu();
         InitializeDesktopPointer();
@@ -326,6 +331,7 @@ __attribute__((constructor)) static void LoadPadMode() {
             StartGraphics();
             StartInput();
             StartUIDVisibility();
+            StartEnhancements();
             StartSettings();
         });
     }

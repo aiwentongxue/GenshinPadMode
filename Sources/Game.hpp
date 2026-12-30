@@ -66,6 +66,7 @@ CGSize NativeOutput();
 UIView *GameRenderView();
 
 enum class InputMode : int { Touch = 0, KeyboardMouse = 2, Controller = 3 };
+void InitializeMobileBindings();
 void InitializeInput();
 void InitializeDeviceMenu();
 void InitializeDesktopPointer();
@@ -125,6 +126,7 @@ void ObserveNativeSpatial();
 void UpdateGraphicsOptions();
 void ObserveGraphicsRow(void *dropdown);
 NSString *Diagnostics();
+void PresentMobileSettings(UIViewController *root);
 void StartSettings();
 void InitializeUIDVisibility();
 void StartUIDVisibility();

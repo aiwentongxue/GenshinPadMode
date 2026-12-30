@@ -26,7 +26,7 @@ void ConfigureANR(id<MTLDevice> device) {
             URLByAppendingPathComponent:@"GenshinPadMode.framework/ANR" isDirectory:YES];
         static std::string path(base.fileSystemRepresentation);
         static std::string model = path + "/runtime";
-        for (NSString *file in @[@"anr_helpers_ui_v2.metallib", @"runtime/manifest.json",
+        for (NSString *file in @[@"anr_helpers_ui_v2.metallib", @"Compose.metallib", @"runtime/manifest.json",
                                   @"runtime/kernels.metallib", @"runtime/weights_srgb8.bin",
                                   @"runtime/program_srgb8.json", @"runtime/kernels_mpp.metallib"]) {
             if (![NSFileManager.defaultManager isReadableFileAtPath:[base URLByAppendingPathComponent:file].path])
@@ -37,7 +37,7 @@ void ConfigureANR(id<MTLDevice> device) {
         resources = true;
         Log(@"ANR FG-V.B20 local assets ready");
 #if defined(GPM_DEVICE_TESTS)
-        if (Mainland73()) {
+        if (Mainland73() && [NSProcessInfo.processInfo.environment[@"GPM_PROBE_ANR"] boolValue]) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 CheckANR(device);
             });

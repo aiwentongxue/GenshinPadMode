@@ -44,6 +44,12 @@ def read_profile(path, *, keep_bundle_id=False):
     signed_entitlements = {key: entitlements[key] for key in (
         "application-identifier", "com.apple.developer.team-identifier", "get-task-allow"
     ) if key in entitlements}
+    # A signed game can use only the capabilities already in its provisioning
+    # profile. Never request the debugging-only memory entitlement.
+    for key in ("com.apple.developer.kernel.extended-virtual-addressing",
+                "com.apple.developer.kernel.increased-memory-limit"):
+        if entitlements.get(key) is True:
+            signed_entitlements[key] = True
     groups = entitlements.get("keychain-access-groups", [])
     if f"{prefix}.{bundle}" in groups or f"{prefix}.*" in groups:
         signed_entitlements["keychain-access-groups"] = [f"{prefix}.{bundle}"]
@@ -136,8 +142,7 @@ def patch_game(executable, image, layout, hooks):
     command = (struct.pack("<6I", 0xC, length, 24, 0, 0x10000, 0x10000) + name).ljust(length, b"\0")
 
     replacements = []
-    for index, symbol in enumerate(hooks):
-        address = layout.code[symbol]
+    for index, (symbol, address) in enumerate(layout.callbacks(hooks)):
         offset = image.code_offset(address, HOOK_SIZE)
         slot = layout.data["InputSlots"] + 8 * index
         pages = (slot >> 12) - (address >> 12)

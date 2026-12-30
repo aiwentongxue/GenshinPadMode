@@ -1,4 +1,6 @@
-#import "GameUI.hpp"
+#import "MobileBindings.hpp"
+#import "ANRProvider.hpp"
+#import "FrameGeneration.hpp"
 #import "FramePolicy.hpp"
 #include <atomic>
 
@@ -10,7 +12,7 @@ FramePolicy policy;
 std::atomic<bool> spatialObserved;
 
 Row Identify(void *dropdown) {
-    if (!HasType(dropdown, "MonoDropdownExtention") || !NSThread.isMainThread) return Row::Other;
+    if (!NSThread.isMainThread || !HasType(dropdown, "MonoDropdownExtention")) return Row::Other;
     void *event = Reference(dropdown, 272, "DropdownEvent");
     void *calls = Reference(event, 16, "InvokableCallList");
     void *listeners = Reference(calls, 24, "List`1");
@@ -27,44 +29,285 @@ Row Identify(void *dropdown) {
     return static_cast<Row>(Read<int>(target,24));
 }
 
-bool Inspect(void *dropdown, Row row) {
-    if (row != Row::FPS && row != Row::Spatial && row != Row::TAA) return false;
-    void *list = Property(dropdown, "get_options");
-    int count = Count(list);
-    int index = Read<int>(dropdown,256);
-    if (count < 2 || count > 12 || index < 0 || index >= count) return false;
-    if (row == Row::FPS) {
-        int entries[12]{};
-        for (int i=0; i<count; ++i) {
-            NSString *label = Text(Property(Item(list,i), "get_text"));
-            if (!label.length || [label rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound) return false;
-            entries[i] = label.intValue;
-        }
+// Remember only the identities of items that we appended. Read a live list
+// before comparing identities, never dereference a cached managed object.
+struct Extension {
+    void *list=nullptr, *normal=nullptr, *star=nullptr;
+};
+std::array<Extension,8> extensions;
+size_t nextExtension;
+Extension &Additions(void *list) {
+    for (auto &x:extensions) if (x.list==list) return x;
+    Extension &x=extensions[nextExtension++%extensions.size()];
+    x={list,nullptr,nullptr};
+    return x;
+}
+using RefreshFn=void (*)(void *,void *);
+using UpdateFn=void (*)(void *,int,void *);
+using SelectFn=void (*)(void *,void *,void *);
+static thread_local void *choosing;
+static thread_local bool modifying;
+bool hooked, checked, taaKnown, spatialKnown, starSelected, extraSelected;
+bool captionDirty;
+static void *refreshMethod;
+struct Scoped {
+    bool &value;
+    bool previous;
+    Scoped(bool &v):value(v),previous(v) { v=true; }
+    ~Scoped() { value=previous; }
+};
+FramePolicy Conditions() {
+    FramePolicy p=policy;
+    if (p.spatial==Capability::Absent) p.spatialEnabled=Spatial() && SpatialAvailable();
+    p.highRefresh=CanRequest120();
+    p.model=ANRResourcesReady() && !InterpolationFailed();
+    p.scene=SceneSupportsANR();
+    if (p.scene && !taaKnown) p.taaEnabled=true;
+    if (p.scene && !spatialKnown && spatialObserved) p.spatialEnabled=true;
+    return p;
+}
+void *AppendOption(void *list, int base, const char *title) {
+    auto option=Item(list,base);
+    auto clone=Property(option,"MemberwiseClone");
+    if (!clone || clone==option || Type(clone)!=Type(option)) return nullptr;
+    auto label=String(title);
+    void *args[]={label};
+    if (!label || !Invoke(clone,TypedMethod(Type(clone),"set_text","Void",{"String"}),args) ||
+        ![Text(Property(clone,"get_text")) isEqualToString:[NSString stringWithUTF8String:title]]) return nullptr;
+    int count=Count(list);
+    void *add[]={clone};
+    if (!Invoke(list,FindMethod(Type(list),"Add",1),add) || Count(list)!=count+1) return nullptr;
+    Log(@"fps option added %s at %d",title,count);
+    return clone;
+}
+bool RemoveLast(void *list,void *&item) {
+    int i=Count(list)-1;
+    if (i<1 || !item || Item(list,i)!=item) return false;
+    void *args[]={&i};
+    if (!Invoke(list,FindMethod(Type(list),"RemoveAt",1),args) || Count(list)!=i) return false;
+    item=nullptr;
+    return true;
+}
+bool Menu(void *dropdown,FrameMenu &menu,bool adjust) {
+    if (modifying) return false;
+    Scoped guard(modifying);
+    void *list=Property(dropdown,"get_options");
+    int count=Count(list);
+    if (count<2 || count>14) return false;
+    Extension &x=Additions(list);
+    if (x.star && Item(list,count-1)==x.star && [Text(Property(x.star,"get_text")) isEqualToString:@"120*"]) --count;
+    else x.star=nullptr;
+    if (x.normal && Item(list,count-1)==x.normal && [Text(Property(x.normal,"get_text")) isEqualToString:@"120"]) --count;
+    else x.normal=nullptr;
+    int index=Read<int>(dropdown,256);
+    if (count<2 || count>12 || index<0 || index>=count) return false;
+    int entries[12]{};
+    for (int i=0;i<count;++i) {
+        NSString *label=Text(Property(Item(list,i),"get_text"));
+        if (!label.length || label.length>3 ||
+            [label rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location!=NSNotFound)
+            return false;
+        entries[i]=label.intValue;
+    }
+    if (!menu.read(entries,count,{})) return false;
+    Capability rate=menu.normal120<0 ? Capability::Absent : Capability::Native;
+    if (policy.rate!=rate) Log(@"native fps choices=%d selected=%d includes120=%d",count,entries[index],menu.normal120>=0);
+    policy.rate=rate;
+    if (!hooked || !adjust) return true;
+    auto capabilities=Conditions();
+    if (!menu.read(entries,count,capabilities)) return false;
+    bool addNormal=menu.normal120>=count;
+    if (x.star && (menu.interpolated<0 || (x.normal!=nullptr)!=addNormal) && !RemoveLast(list,x.star)) return false;
+    if (x.normal && !addNormal && !RemoveLast(list,x.normal)) return false;
+    if (addNormal && !x.normal) {
+        x.normal=AppendOption(list,menu.sixty,"120");
+        if (!x.normal) return false;
+    }
+    if (menu.interpolated>=0 && !x.star) {
+        x.star=AppendOption(list,menu.sixty,"120*");
+        if (!x.star) return false;
+    }
+    return Count(list)==count+int(x.normal!=nullptr)+int(x.star!=nullptr);
+}
+
+bool Inspect(void *dropdown,Row row) {
+    if (row==Row::FPS) {
         FrameMenu menu;
-        if (!menu.read(entries,count,{})) return false;
-        auto observed = menu.normal120 < 0 ? Capability::Absent : Capability::Native;
-        if (policy.rate != observed) Log(@"native fps choices=%d selected=%d includes120=%d",count,entries[index],menu.normal120>=0);
-        policy.rate = observed;
-    } else if (row == Row::Spatial) {
-        if (policy.spatial != Capability::Native || policy.spatialEnabled != (index == 1)) {
-            Log(@"native MetalFX choices=%d selected=%d",count,index);
+        return Menu(dropdown,menu,false);
+    }
+    if (row!=Row::Spatial && row!=Row::TAA) return false;
+    if (Count(Property(dropdown,"get_options"))!=2) return false;
+    int index=Read<int>(dropdown,256);
+    if (index<0 || index>1) return false;
+    bool on=index==1;
+    if (row==Row::Spatial) {
+        if (!spatialKnown || on!=policy.spatialEnabled) {
+            Log(@"native MetalFX selected=%d",index);
+            captionDirty=true;
         }
-        policy.spatial = Capability::Native;
-        policy.spatialEnabled = index == 1;
-    } else if (count == 2) {
-        if (policy.taaEnabled != (index == 1)) Log(@"native TAA selected=%d",index);
-        policy.taaEnabled = index == 1;
+        spatialKnown=true;
+        policy.spatial=Capability::Native;
+        policy.spatialEnabled=on;
+    } else {
+        if (!taaKnown || on!=policy.taaEnabled) {
+            Log(@"native TAA selected=%d",index);
+            captionDirty=true;
+        }
+        taaKnown=true;
+        policy.taaEnabled=on;
     }
     return true;
 }
+
+void Refresh(void *dropdown,void *method) {
+    auto original=Native<RefreshFn>(GameHook::RefreshFPS);
+    if (modifying || Identify(dropdown)!=Row::FPS) {
+        original(dropdown,method);
+        return;
+    }
+    FrameMenu menu;
+    if (!Menu(dropdown,menu,true)) { original(dropdown,method); return; }
+    int *value=reinterpret_cast<int *>(static_cast<char *>(dropdown)+256);
+    int previous=*value;
+    int display=previous;
+    if (previous==menu.sixty) {
+        if (starSelected && menu.interpolated>=0) display=menu.interpolated;
+        else if (extraSelected && menu.normal120>=menu.original) display=menu.normal120;
+    }
+    *value=display;
+    original(dropdown,method);
+    if (*value==display) *value=previous;
+}
+void SetFPS(void *dropdown,int value,void *method) {
+    auto original=Native<UpdateFn>(GameHook::SelectFPS);
+    if (modifying || choosing!=dropdown || Identify(dropdown)!=Row::FPS) {
+        original(dropdown,value,method);
+        return;
+    }
+    FrameMenu menu;
+    if (!Menu(dropdown,menu,true)) {
+        FrameMenu native;
+        if (Menu(dropdown,native,false) && value>=0 && value<native.original) original(dropdown,value,method);
+        return;
+    }
+    const int native=menu.nativeIndex(value);
+    if (native<0) return;
+    bool star=value==menu.interpolated, extra=value==menu.normal120 && value>=menu.original;
+    Interpolate(false);
+    starSelected=extraSelected=false;
+    original(dropdown,native,method);
+    bool accepted=Integer(Property(dropdown,"get_value"))==native;
+    starSelected=accepted && star && Conditions().offerANR();
+    extraSelected=accepted && extra && Conditions().add120();
+    [NSUserDefaults.standardUserDefaults setBool:starSelected forKey:@"GPM.ANR"];
+    [NSUserDefaults.standardUserDefaults setBool:extraSelected forKey:@"GPM.AddedRate"];
+    Log(@"fps menu selected=%d game_index=%d accepted=%d ANR=%d extra=%d",value,native,accepted,starSelected,extraSelected);
+    if (!Bool(dropdown,"get_isDestroying")) Refresh(dropdown,refreshMethod);
+    dispatch_async(dispatch_get_main_queue(),^{
+        if (extraSelected && Conditions().add120()) SetFrameRate(120);
+        else if (FrameRate()!=0) SetFrameRate(0);
+    });
+}
+void SelectTouch(void *dropdown,void *toggle,void *method) {
+    void *old=choosing;
+    choosing=dropdown;
+    Native<SelectFn>(GameHook::TouchFPS)(dropdown,toggle,method);
+    choosing=old;
+}
+void SelectPad(void *dropdown,void *method) {
+    void *old=choosing;
+    choosing=dropdown;
+    Native<RefreshFn>(GameHook::PadFPS)(dropdown,method);
+    choosing=old;
+}
+void Install() {
+    if (checked || !Mainland73()) return;
+    void *custom=FindClass("Assembly-CSharp.dll","MoleMole","MonoDropdownExtention");
+    if (!custom) return;
+    auto parent=GameAddress<void *(*)(void *)>(GameSymbol::ClassParent);
+    void *base=parent(custom);
+    while (base && strcmp(ClassName(base),"Dropdown")) base=parent(base);
+    if (!base) return;
+    refreshMethod=TypedMethod(base,"RefreshShownValue","Void",{});
+    auto set=TypedMethod(base,"set_value","Void",{"Int32"});
+    auto touch=TypedMethod(base,"OnSelectItem","Void",{"Toggle"});
+    auto pad=TypedMethod(custom,"OnSelectConfirm","Void",{});
+    if (!refreshMethod || !set || !touch || !pad) {
+        static bool reported;
+        if (!reported) Log(@"fps signature refresh=%d set=%d touch=%d controller=%d",refreshMethod!=nullptr,set!=nullptr,touch!=nullptr,pad!=nullptr);
+        reported=true;
+        return;
+    }
+    checked=true;
+    hooked=MethodCode(refreshMethod)==GameAddress<void *>(GameSymbol::RefreshFPS) &&
+        MethodCode(set)==GameAddress<void *>(GameSymbol::SelectFPS) &&
+        MethodCode(touch)==GameAddress<void *>(GameSymbol::TouchFPS) &&
+        MethodCode(pad)==GameAddress<void *>(GameSymbol::PadFPS) &&
+        Bind(GameHook::RefreshFPS,Refresh) && Bind(GameHook::SelectFPS,SetFPS) &&
+        Bind(GameHook::TouchFPS,SelectTouch) && Bind(GameHook::PadFPS,SelectPad);
+    Log(@"fps menu callbacks=%d",hooked);
+}
 } // namespace
-bool CanOfferSpatial() { return !spatialObserved.load() && policy.spatial == Capability::Absent; }
+
+bool CanOfferSpatial() { return !spatialObserved.load() && policy.spatial==Capability::Absent; }
 void ObserveNativeSpatial() { spatialObserved.store(true); }
-void ObserveGraphicsRow(void *dropdown) { Inspect(dropdown, Identify(dropdown)); }
+bool ANRChosen() { return starSelected; }
+void ConfigureFrameMenu() {
+    if (!Mainland73()) return;
+    auto defaults=NSUserDefaults.standardUserDefaults;
+    starSelected=[defaults boolForKey:@"GPM.ANR"];
+    extraSelected=!starSelected && [defaults boolForKey:@"GPM.AddedRate"];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *) {
+            Interpolate(false);
+            InvalidateHistory();
+        }];
+}
+void ObserveGraphicsRow(void *dropdown) {
+    Row row=Identify(dropdown);
+    if (row==Row::FPS && hooked) {
+        Refresh(dropdown,refreshMethod);
+        return;
+    }
+    Inspect(dropdown,row);
+}
+void UpdateFrameConditions(bool world,int gameFPS) {
+    if (!Mainland73()) return;
+    auto p=Conditions();
+    bool run=hooked && starSelected && world && gameFPS==60 && p.offerANR() &&
+        !NSProcessInfo.processInfo.lowPowerModeEnabled &&
+        UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    if (run) {
+        auto camera=MainCamera();
+        auto clip=[camera](const char *key) {
+            auto boxed=UI::Property(camera,key);
+            return HasType(boxed,"Single") ? UI::Read<float>(boxed,16) : 0.f;
+        };
+        CalibrateClip(clip("get_nearClipPlane"),clip("get_farClipPlane"));
+    }
+    Interpolate(run);
+}
+NSString *FrameMenuStatus() {
+    FramePolicy p=Conditions();
+    if (!Mainland73()) return nil;
+    if (InterpolationFailed()) return @"帧生成已暂停，当前使用游戏原生渲染。";
+    if (!p.highRefresh) return @"120* 需要支持 120 Hz 的屏幕。";
+    if (!p.model) return @"当前设备或安装包无法运行 ANR 模型。";
+    if (!p.scene) return @"请在游戏中开启 MetalFX 和 TAA，再进入大世界检测画面。";
+    if (!p.spatialEnabled || !p.taaEnabled) return @"开启 MetalFX 和 TAA 后，游戏帧率列表会出现 120*。";
+    if (!hooked) return @"当前客户端无法添加帧率选项。";
+    if (NSProcessInfo.processInfo.lowPowerModeEnabled) return @"低电量模式下暂停帧生成。";
+    if (!starSelected) return @"在游戏的「图像 → 帧率」中选择 120* 可开启 ANR 帧生成。";
+    return InterpolationActive() ? @"120* 已启用，正在生成中间帧。" : @"120* 已选中，等待兼容的大世界画面。";
+}
 
 void UpdateGraphicsOptions() {
     if (!NSThread.isMainThread) return;
+    Install();
     if (spatialObserved.load()) policy.spatial = Capability::Native;
+    if (policy.spatial==Capability::Native && Spatial()) SetSpatial(false);
+    if (extraSelected && policy.rate==Capability::Absent && CanRequest120() && FrameRate()==0)
+        dispatch_async(dispatch_get_main_queue(),^{ if (extraSelected && Conditions().add120()) SetFrameRate(120); });
     void *tab = FindObject("TabGraphics");
     if (!tab || !Bool(tab,"get_activeInHierarchy")) return;
     static void *componentType, *children;
@@ -77,13 +320,21 @@ void UpdateGraphicsOptions() {
     auto count = Read<uint64_t>(rows,24);
     if (count == 0 || count>128) return;
     bool fps=false, taa=false, spatial=false;
+    void *frameControl=nullptr;
     for (uint64_t i=0; i<count; ++i) {
         void *dropdown = Read<void *>(rows, 32+8*i);
         Row row = Identify(dropdown);
         if (!Inspect(dropdown,row)) continue;
+        if (row==Row::FPS) frameControl=dropdown;
         fps |= row == Row::FPS;
         taa |= row == Row::TAA;
         spatial |= row == Row::Spatial;
+    }
+    static void *previousControl;
+    if (hooked && frameControl && (captionDirty || previousControl!=frameControl)) {
+        captionDirty=false;
+        previousControl=frameControl;
+        Refresh(frameControl,refreshMethod);
     }
     // A partial page (for example the pre-download menu) cannot prove absence.
     static int fullPages;
@@ -91,6 +342,7 @@ void UpdateGraphicsOptions() {
     if (fullPages >= 3 && policy.spatial == Capability::Unknown && !spatialObserved) {
         policy.spatial = Capability::Absent;
         Log(@"complete graphics page lacks MetalFX");
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"GPM.Spatial"] && SpatialAvailable()) SetSpatial(true);
     }
 }
 } // namespace PadMode
