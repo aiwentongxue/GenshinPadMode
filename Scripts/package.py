@@ -271,6 +271,8 @@ def sign_app(app, executable, credentials, profile, entitlements, work):
 
 
 def export_ipa(app, target):
+    if target.resolve().is_relative_to(app.parent.resolve()):
+        raise ValueError("Choose an archive location outside the staged Payload.")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="archive-", dir=target.parent) as temp:
         candidate = Path(temp) / target.name
@@ -322,6 +324,8 @@ def install_icon(app, info, source):
 
 
 def prepare(args):
+    if args.archive and args.archive.resolve() == args.ipa.resolve():
+        raise ValueError("Choose a different output path to preserve the source IPA.")
     profile, bundle, entitlements = read_profile(args.credentials / "描述文件.mobileprovision",
                                                 keep_bundle_id=args.keep_bundle_id)
     layouts = Layouts.load()
